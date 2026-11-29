@@ -92,6 +92,77 @@ else
   done
 fi
 
+# ---------------------------------------------------------------------------
+# Auto-load saved defaults from ~/.config/sdl-kitty/env.sh (never overrides
+# explicit environment variables set by the caller).
+# ---------------------------------------------------------------------------
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/sdl-kitty"
+CONFIG_ENV_FILE="${SDLK_CONFIG_FILE:-${CONFIG_DIR}/env.sh}"
+
+load_saved_env() {
+  [ -z "${SDLK_NO_CONFIG:-}" ] || return 0
+  [ -r "$CONFIG_ENV_FILE" ] || return 0
+  local line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    # Strip optional leading "export "
+    case "$line" in
+      export\ *) line="${line#export }" ;;
+    esac
+    case "$line" in
+      *=*)
+        key="${line%%=*}"
+        val="${line#*=}"
+        # Trim whitespace around key
+        key="${key#"${key%%[![:space:]]*}"}"
+        key="${key%"${key##*[![:space:]]}"}"
+        case "$key" in
+          SDL_*|SDLK_*|MAME_ROMPATH)
+            # Only apply if caller did NOT explicitly set this variable
+            if [ -z "${!key+x}" ]; then
+              case "$val" in
+                \"*\") val="${val#\"}"; val="${val%\"}" ;;
+                \'*\') val="${val#\'}"; val="${val%\'}" ;;
+              esac
+              export "${key}=${val}"
+            fi
+            ;;
+        esac
+        ;;
+    esac
+  done < "$CONFIG_ENV_FILE"
+}
+
+set_config_env_var() {
+  local key="$1" val="$2"
+  mkdir -p "$(dirname "$CONFIG_ENV_FILE")"
+  local tmp="${CONFIG_ENV_FILE}.tmp.$$"
+  local wrote=0 line k
+  if [ -r "$CONFIG_ENV_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        export\ "${key}"=*|"${key}"=*)
+          printf 'export %s="%s"\n' "$key" "$val"
+          wrote=1
+          ;;
+        *)
+          printf '%s\n' "$line"
+          ;;
+      esac
+    done < "$CONFIG_ENV_FILE" > "$tmp"
+  else
+    printf '# sdl-kitty user defaults (auto-loaded by sdlk; explicit env vars override)\n' > "$tmp"
+  fi
+  if [ "$wrote" -eq 0 ]; then
+    printf 'export %s="%s"\n' "$key" "$val" >> "$tmp"
+  fi
+  mv "$tmp" "$CONFIG_ENV_FILE"
+}
+
+load_saved_env
+
 DATA_DIR="${SDLK_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sdl-kitty}"
 ROMS_DIR="${SDLK_ROMS_DIR:-${DATA_DIR}/roms}"
 MAME_CFG_DIR="${SDLK_MAME_CFG_DIR:-${DATA_DIR}/mame-cfg}"
@@ -798,65 +869,110 @@ CLASSIC_ROM_META=(
   "tetris|Tetris|1988 Atari Games"
 )
 
-rom_title() {
+_ROM_KNOWN_SET=""
+_ROM_TITLE=""
+_ROM_META=""
+_ROM_SNAP=""
+_SNAP_DIRS_INIT=""
+_SNAP_DIRS=()
+
+_rom_init_index() {
+  [ -n "$_ROM_KNOWN_SET" ] && return 0
+  _ROM_KNOWN_SET="|"
+  local entry
+  for entry in "${MAME_ROM_CATALOG[@]}" "${CLASSIC_ROM_META[@]}"; do
+    _ROM_KNOWN_SET="${_ROM_KNOWN_SET}${entry%%|*}|"
+  done
+}
+
+# Zero-subshell lookup setting _ROM_TITLE and _ROM_META in-process.
+rom_lookup_vars() {
   local want="$1" entry id rest
-  for entry in "${MAME_ROM_CATALOG[@]}"; do
-    id="${entry%%|*}"
-    if [ "$id" = "$want" ]; then
-      rest="${entry#*|}"
-      rest="${rest#*|}"
-      printf '%s' "${rest%%|*}"
-      return 0
-    fi
-  done
-  for entry in "${CLASSIC_ROM_META[@]}"; do
-    id="${entry%%|*}"
-    if [ "$id" = "$want" ]; then
-      rest="${entry#*|}"
-      printf '%s' "${rest%%|*}"
-      return 0
-    fi
-  done
-  printf '%s' "$want"
+  _rom_init_index
+  case "$_ROM_KNOWN_SET" in
+    *"|${want}|"*)
+      for entry in "${MAME_ROM_CATALOG[@]}"; do
+        id="${entry%%|*}"
+        if [ "$id" = "$want" ]; then
+          rest="${entry#*|}"
+          rest="${rest#*|}"
+          _ROM_TITLE="${rest%%|*}"
+          _ROM_META="${rest#*|}"
+          return 0
+        fi
+      done
+      for entry in "${CLASSIC_ROM_META[@]}"; do
+        id="${entry%%|*}"
+        if [ "$id" = "$want" ]; then
+          rest="${entry#*|}"
+          _ROM_TITLE="${rest%%|*}"
+          _ROM_META="${rest#*|}"
+          return 0
+        fi
+      done
+      ;;
+  esac
+  _ROM_TITLE="$want"
+  _ROM_META="Local arcade ROM (${want}.zip)"
+  return 0
+}
+
+rom_title() {
+  rom_lookup_vars "$1"
+  printf '%s' "$_ROM_TITLE"
 }
 
 rom_meta() {
-  local want="$1" entry id rest
-  for entry in "${MAME_ROM_CATALOG[@]}"; do
-    id="${entry%%|*}"
-    if [ "$id" = "$want" ]; then
-      rest="${entry#*|}"
-      rest="${rest#*|}"
-      printf '%s' "${rest#*|}"
-      return 0
-    fi
-  done
-  for entry in "${CLASSIC_ROM_META[@]}"; do
-    id="${entry%%|*}"
-    if [ "$id" = "$want" ]; then
-      rest="${entry#*|}"
-      printf '%s' "${rest#*|}"
-      return 0
-    fi
-  done
-  printf 'Local arcade ROM (%s.zip)' "$want"
+  rom_lookup_vars "$1"
+  printf '%s' "$_ROM_META"
 }
 
-rom_snap() {
-  local id="$1" d cand
+_rom_init_snap_dirs() {
+  local key="${MAME_SNAP_DIR}|${PWD}"
+  if [ "$_SNAP_DIRS_INIT" = "$key" ]; then
+    return 0
+  fi
+  _SNAP_DIRS_INIT="$key"
+  _SNAP_DIRS=()
+  local seen="|" d
   for d in \
     "$MAME_SNAP_DIR" \
     "${PWD}/snap" \
     "$HOME/mame/snap" \
     "$HOME/.mame/snap" \
     "$HOME/Library/Application Support/mame/snap"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    case "$seen" in
+      *"|${d}|"*) ;;
+      *)
+        _SNAP_DIRS+=("$d")
+        seen="${seen}${d}|"
+        ;;
+    esac
+  done
+}
+
+# Zero-subshell snapshot lookup setting _ROM_SNAP in-process.
+rom_lookup_snap() {
+  local id="$1" d cand
+  _ROM_SNAP=""
+  _rom_init_snap_dirs
+  for d in ${_SNAP_DIRS[@]+"${_SNAP_DIRS[@]}"}; do
     for cand in "${d}/${id}.png" "${d}/${id}/0000.png" "${d}/${id}/0001.png"; do
       if [ -f "$cand" ]; then
-        printf '%s' "$cand"
+        _ROM_SNAP="$cand"
         return 0
       fi
     done
   done
+  return 1
+}
+
+rom_snap() {
+  if rom_lookup_snap "$1"; then
+    printf '%s' "$_ROM_SNAP"
+    return 0
+  fi
   return 1
 }
 
@@ -873,19 +989,66 @@ demo_preview() {
   esac
 }
 
-installed_roms() {
-  local seen="|" entry id f base
-  for entry in "${MAME_ROM_CATALOG[@]}"; do
-    id="${entry%%|*}"
-    if [ -f "${ROMS_DIR}/${id}.zip" ]; then
-      printf '%s\n' "$id"
-      seen="${seen}${id}|"
-    fi
-  done
+# Collect ROM search directories (zero subshells).
+# If SDLK_ROMS_DIR is explicitly set, honor only ROMS_DIR (curated sets/tests);
+# otherwise also scan MAME_ROMPATH and standard MAME roms directories.
+_ROM_SEARCH_DIRS=()
+_collect_rom_dirs() {
+  _ROM_SEARCH_DIRS=()
+  local seen="|" d
   if [ -d "$ROMS_DIR" ]; then
-    for f in "${ROMS_DIR}"/*.zip; do
+    _ROM_SEARCH_DIRS+=("$ROMS_DIR")
+    seen="${seen}${ROMS_DIR}|"
+  fi
+  if [ -z "${SDLK_ROMS_DIR:-}" ]; then
+    if [ -n "${MAME_ROMPATH:-}" ]; then
+      local rest="$MAME_ROMPATH" part
+      while [ -n "$rest" ]; do
+        part="${rest%%;*}"
+        if [ "$part" = "$rest" ]; then
+          rest=""
+        else
+          rest="${rest#*;}"
+        fi
+        if [ -n "$part" ] && [ -d "$part" ]; then
+          case "$seen" in
+            *"|${part}|"*) ;;
+            *) _ROM_SEARCH_DIRS+=("$part"); seen="${seen}${part}|" ;;
+          esac
+        fi
+      done
+    fi
+    for d in "$HOME/mame/roms" "$HOME/.mame/roms" "$HOME/Library/Application Support/mame/roms"; do
+      if [ -d "$d" ]; then
+        case "$seen" in
+          *"|${d}|"*) ;;
+          *) _ROM_SEARCH_DIRS+=("$d"); seen="${seen}${d}|" ;;
+        esac
+      fi
+    done
+  fi
+}
+
+installed_roms() {
+  _collect_rom_dirs
+  local seen="|" entry id d f base
+  for d in ${_ROM_SEARCH_DIRS[@]+"${_ROM_SEARCH_DIRS[@]}"}; do
+    for entry in "${MAME_ROM_CATALOG[@]}"; do
+      id="${entry%%|*}"
+      case "$seen" in
+        *"|${id}|"*) continue ;;
+      esac
+      if [ -f "${d}/${id}.zip" ]; then
+        printf '%s\n' "$id"
+        seen="${seen}${id}|"
+      fi
+    done
+  done
+  for d in ${_ROM_SEARCH_DIRS[@]+"${_ROM_SEARCH_DIRS[@]}"}; do
+    for f in "${d}"/*.zip; do
       [ -f "$f" ] || continue
-      base="$(basename "$f" .zip)"
+      base="${f##*/}"
+      base="${base%.zip}"
       case "$seen" in
         *"|${base}|"*) ;;
         *)
@@ -894,7 +1057,7 @@ installed_roms() {
           ;;
       esac
     done
-  fi
+  done
 }
 
 render_progress_bar() {
@@ -1745,14 +1908,20 @@ cmd_doctor() {
     warn "MAME:     not installed — run: $(mame_install_hint)"
   fi
 
+  _collect_rom_dirs
   local rom_count=0 r
-  for r in $(installed_roms); do
-    rom_count=$((rom_count + 1))
-  done
+  while IFS= read -r r; do
+    [ -n "$r" ] && rom_count=$((rom_count + 1))
+  done < <(installed_roms)
   if [ "$rom_count" -gt 0 ]; then
-    ok "ROMs:     ${rom_count} free ROM(s) in ${ROMS_DIR}"
+    local rom_dirs_str="${ROMS_DIR}"
+    if [ "${#_ROM_SEARCH_DIRS[@]}" -gt 0 ]; then
+      local IFS='; '
+      rom_dirs_str="${_ROM_SEARCH_DIRS[*]}"
+    fi
+    ok "ROMs:     ${rom_count} ROM(s) found (${rom_dirs_str})"
   else
-    info "ROMs:     none in ${ROMS_DIR} yet (run 'sdlk mame-roms' to grab free arcade games)"
+    info "ROMs:     none in ${ROMS_DIR} yet (run 'sdlk mame-roms' or set MAME_ROMPATH)"
   fi
 }
 
@@ -2021,14 +2190,9 @@ EOF
     printf '\n'
     ok "Recommended full-frame config for ${term_kind}: SDL_KITTY_TRANSMIT=${best_tx} SDL_KITTY_ZLIB_LEVEL=${best_zl}"
     if [ "$apply" -eq 1 ]; then
-      local cfg_dir="${HOME}/.config/sdl-kitty"
-      mkdir -p "$cfg_dir"
-      cat > "${cfg_dir}/env.sh" <<EOF
-# Auto-tuned by sdlk bench for ${term_kind}
-export SDL_KITTY_TRANSMIT="${best_tx}"
-export SDL_KITTY_ZLIB_LEVEL="${best_zl}"
-EOF
-      ok "Saved to ${cfg_dir}/env.sh (source it in your shell profile)"
+      set_config_env_var "SDL_KITTY_TRANSMIT" "$best_tx"
+      set_config_env_var "SDL_KITTY_ZLIB_LEVEL" "$best_zl"
+      ok "Saved to ${CONFIG_ENV_FILE} (auto-loaded by sdlk)"
     fi
   fi
 }
@@ -2213,31 +2377,54 @@ cmd_launcher() {
   while true; do
     local ask_args=() actions=() r title meta snap pv rom_count=0
 
-    # Tab 1: MAME (installed ROMs — games with preview snapshots sorted first!)
+    # Tab 1: MAME (installed ROMs — snapped games first, then classic/catalog, then rest; zero subshells)
     ask_args+=(--tab "MAME")
-    local snapped_args=() snapped_acts=() plain_args=() plain_acts=()
+    local snapped_args=() snapped_acts=() known_args=() known_acts=() plain_args=() plain_acts=()
+    _rom_init_index
+    _rom_init_snap_dirs
+    local max_mame_rows=460
     while IFS= read -r r; do
       [ -n "$r" ] || continue
-      title="$(rom_title "$r")"
-      meta="$(rom_meta "$r")"
-      snap="$(rom_snap "$r" 2>/dev/null || true)"
-      if [ -n "$snap" ]; then
-        snapped_args+=("${title}|${meta}|${snap}")
+      rom_lookup_vars "$r"
+      rom_lookup_snap "$r" || true
+      if [ -n "$_ROM_SNAP" ]; then
+        snapped_args+=("${_ROM_TITLE}|${_ROM_META}|${_ROM_SNAP}")
         snapped_acts+=("mame:${r}")
       else
-        plain_args+=("${title}|${meta}")
-        plain_acts+=("mame:${r}")
+        case "$_ROM_KNOWN_SET" in
+          *"|${r}|"*)
+            known_args+=("${_ROM_TITLE}|${_ROM_META}")
+            known_acts+=("mame:${r}")
+            ;;
+          *)
+            if [ "${#plain_args[@]}" -lt "$max_mame_rows" ]; then
+              plain_args+=("${_ROM_TITLE}|${_ROM_META}")
+              plain_acts+=("mame:${r}")
+            fi
+            ;;
+        esac
       fi
       rom_count=$((rom_count + 1))
     done < <(installed_roms)
-    if [ "${#snapped_args[@]}" -gt 0 ]; then
-      ask_args+=("${snapped_args[@]}")
-      actions+=("${snapped_acts[@]}")
-    fi
-    if [ "${#plain_args[@]}" -gt 0 ]; then
-      ask_args+=("${plain_args[@]}")
-      actions+=("${plain_acts[@]}")
-    fi
+    local added_mame=0 k
+    for k in ${snapped_args[@]+"${!snapped_args[@]}"}; do
+      [ "$added_mame" -ge "$max_mame_rows" ] && break
+      ask_args+=("${snapped_args[$k]}")
+      actions+=("${snapped_acts[$k]}")
+      added_mame=$((added_mame + 1))
+    done
+    for k in ${known_args[@]+"${!known_args[@]}"}; do
+      [ "$added_mame" -ge "$max_mame_rows" ] && break
+      ask_args+=("${known_args[$k]}")
+      actions+=("${known_acts[$k]}")
+      added_mame=$((added_mame + 1))
+    done
+    for k in ${plain_args[@]+"${!plain_args[@]}"}; do
+      [ "$added_mame" -ge "$max_mame_rows" ] && break
+      ask_args+=("${plain_args[$k]}")
+      actions+=("${plain_acts[$k]}")
+      added_mame=$((added_mame + 1))
+    done
     if [ "$rom_count" -eq 0 ] && [ -n "$mame_bin" ] && [ -x "$mame_bin" ]; then
       ask_args+=("Open MAME menu|Launch MAME system browser in terminal")
       actions+=("mame:")
