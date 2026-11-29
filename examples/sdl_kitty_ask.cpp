@@ -53,6 +53,7 @@
 #include <poll.h>
 #include <string>
 #include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 #include <vector>
 
@@ -3108,8 +3109,85 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
 } /* namespace */
 
+/* Fast native Kitty graphics (a=q) + keyboard (CSI ? u) probe on /dev/tty.
+ * Runs before SDL_Init so scripts/sdlk avoids Python startup latency (~40ms). */
+static int run_probe_caps()
+{
+    int fd = open("/dev/tty", O_RDWR | O_NOCTTY);
+    if (fd < 0) {
+        std::printf("gfx=0 kb=0\n");
+        return 1;
+    }
+    struct termios oldt{};
+    if (tcgetattr(fd, &oldt) != 0) {
+        close(fd);
+        std::printf("gfx=0 kb=0\n");
+        return 1;
+    }
+    struct termios raw = oldt;
+    cfmakeraw(&raw);
+    if (tcsetattr(fd, TCSANOW, &raw) != 0) {
+        close(fd);
+        std::printf("gfx=0 kb=0\n");
+        return 1;
+    }
+
+    static const char kQuery[] = "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[?u\033[c";
+    (void)write(fd, kQuery, sizeof(kQuery) - 1);
+
+    std::string buf;
+    buf.reserve(256);
+    for (int slice = 0; slice < 12; ++slice) {
+        struct pollfd pfd{};
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        const int pr = poll(&pfd, 1, 30);
+        if (pr <= 0) {
+            if (!buf.empty()) break;
+            continue;
+        }
+        char chunk[512];
+        const ssize_t n = read(fd, chunk, sizeof(chunk));
+        if (n <= 0) break;
+        buf.append(chunk, (size_t)n);
+        /* Stop early as soon as DA1 (\033[?...c) arrives (skipping CSI ? ... u) */
+        bool saw_da1 = false;
+        size_t da = 0;
+        while ((da = buf.find("\033[?", da)) != std::string::npos) {
+            size_t p = da + 3;
+            while (p < buf.size() && ((buf[p] >= '0' && buf[p] <= '9') || buf[p] == ';')) ++p;
+            if (p < buf.size() && buf[p] == 'c') { saw_da1 = true; break; }
+            da += 3;
+        }
+        if (saw_da1) break;
+        if (buf.size() > 1024) break;
+    }
+
+    tcsetattr(fd, TCSADRAIN, &oldt);
+    close(fd);
+
+    const bool gfx_ok = (buf.find("_Gi=31;OK") != std::string::npos ||
+                         buf.find("Gi=31;OK") != std::string::npos);
+    bool kb_ok = false;
+    size_t pos = 0;
+    while ((pos = buf.find("\033[?", pos)) != std::string::npos) {
+        size_t p = pos + 3;
+        while (p < buf.size() && ((buf[p] >= '0' && buf[p] <= '9') || buf[p] == ';')) ++p;
+        if (p < buf.size() && buf[p] == 'u') {
+            kb_ok = true;
+            break;
+        }
+        pos += 3;
+    }
+    std::printf("gfx=%d kb=%d\n", gfx_ok ? 1 : 0, kb_ok ? 1 : 0);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && std::strcmp(argv[1], "--probe-caps") == 0) {
+        return run_probe_caps();
+    }
     AskConfig cfg;
     if (!parse_args(argc, argv, &cfg)) {
         usage(argv[0]);

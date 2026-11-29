@@ -315,7 +315,27 @@ probe_kitty_caps() {
     KITTY_KB_OK=0
     return 1
   fi
-  local resp
+  local resp=""
+  local probe_bin="${DEMOS_DIR}/sdl_kitty_ask"
+  if [ -x "$probe_bin" ]; then
+    if [ "$(uname -s)" = "Darwin" ]; then
+      resp="$(DYLD_LIBRARY_PATH="${LIB_DIR}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$probe_bin" --probe-caps 2>/dev/null || true)"
+    else
+      resp="$(LD_LIBRARY_PATH="${LIB_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$probe_bin" --probe-caps 2>/dev/null || true)"
+    fi
+    case "$resp" in
+      *"gfx=1"*) KITTY_GFX_OK=1 ;;
+      *"gfx=0"*) KITTY_GFX_OK=0 ;;
+      *)         resp="" ;;
+    esac
+    if [ -n "$resp" ]; then
+      case "$resp" in
+        *"kb=1"*) KITTY_KB_OK=1 ;;
+        *)        KITTY_KB_OK=0 ;;
+      esac
+      return 0
+    fi
+  fi
   resp="$(tty_query $'\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[?u')" || resp=""
   case "$resp" in
     *"_Gi=31;OK"*|*"Gi=31;OK"*) KITTY_GFX_OK=1 ;;
