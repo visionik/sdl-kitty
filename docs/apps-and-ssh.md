@@ -1,20 +1,25 @@
 # Running Real SDL2 & SDL3 Apps (and SDL over SSH)
 
-`sdlk run` injects `sdl-kitty`'s private `libSDL3` **and** bundled `sdl2-compat` (`libSDL2-2.0`) via `SDL3_DYNAMIC_API`, `SDL_DYNAMIC_API`, and `SDL_RENDER_DRIVER=software`, so unmodified SDL2 and SDL3 binaries render straight into your terminal with zero recompilation.
+`sdlk run` injects `sdl-kitty`'s private `libSDL3` **and** bundled `sdl2-compat` (`libSDL2-2.0`) via `SDL3_DYNAMIC_API`, `SDL_DYNAMIC_API`, and `SDL_RENDER_DRIVER=software`, so dynamically linked SDL2 and SDL3 binaries render into your terminal with zero recompilation.
 
-## Verified Real-World Apps
+## Verified Apps (Tested Directly)
 
-| App | SDL ABI | How to run | Notes |
+| App | SDL ABI | Command | Verified behavior |
 | --- | --- | --- | --- |
-| **MAME** | SDL2 / SDL3 | `sdlk mame robby` or `sdlk mame --hud mslug` | Full 1080p software framebuffer, 60 fps, `F1` controls toast, `F12` live HUD, `F10` PNG capture |
-| **FFplay** (`ffmpeg`) | SDL2 (`sdl2-compat`) | `sdlk run ffplay -autoexit video.mp4` | Verified unmodified Homebrew `ffplay` through bundled `sdl2-compat` → `libSDL3` Kitty driver |
+| **MAME** | SDL2 / SDL3 | `sdlk mame robby` or `sdlk mame --hud mslug` | Tested across 10 arcade ROMs at 1920×1080 in Rex/Ghostty/Kitty: 60 fps, `F1` controls toast, `F12` live HUD, `F10` PNG capture |
+| **FFplay** (`ffmpeg`) | SDL2 (`sdl2-compat`) | `sdlk run ffplay -autoexit -an video.mp4` | Tested unmodified Homebrew `ffplay` through bundled `sdl2-compat` → `libSDL3` Kitty driver (46/46 frames clean exit, zero warnings) |
 | **Dear ImGui** | SDL3 `SDL_Renderer` | `sdlk demo` → `imgui_sdlrenderer3` | 0.047 ms/f dirty present, -93% wire, full mouse + text input + OSC 52 clipboard |
-| **Nuklear** | SDL3 `SDL_Renderer` | `sdlk demo` → `nuklear_sdl3_renderer` | Software `SDL_Renderer` immediate-mode UI |
-| **Crispy / Chocolate Doom** | SDL2 (`sdl2-compat`) | `sdlk run crispy-doom -iwad freedoom1.wad` | Software framebuffer + CSI-u keyboard press/release |
-| **DOSBox Staging / ScummVM** | SDL2 (`sdl2-compat`) | `sdlk run scummvm` | Uses `SDL_RENDER_DRIVER=software` fallback automatically |
-| **Pygame / Love2D** | SDL2 (`sdl2-compat`) | `sdlk run python3 my_game.py` | Works when `pygame` dynamically links system `libSDL2` (`SDL_DYNAMIC_API`) |
+| **Nuklear** | SDL3 `SDL_Renderer` | `sdlk demo` → `nuklear_sdl3_renderer` | Software `SDL_Renderer` immediate-mode UI, `o=z` + `a=f` dirty edits |
+| **Bundled demos** | SDL3 | `sdlk demo` (`fireworks`, `mouse_paint`, `alpha_blit`, `dvd_sprite`, `sdlk ask`, `sdlk progress`) | Full RGBA/RGB software framebuffer, CSI-u keyboard, SGR mouse |
 
-> **Tip:** If an app statically bundles its own `libSDL2` without `SDL_DYNAMIC_API` enabled, point it at a dynamically linked build (e.g. Homebrew `ffplay`, `mame`, or distro packages on Linux).
+## Expected to Work (Not Yet Verified by Us)
+
+Any dynamically linked SDL2 or SDL3 app that can run on a 2D software framebuffer / `SDL_RENDER_DRIVER=software` should work via `sdlk run`, including software-rendered SDL2 engines such as **Crispy/Chocolate Doom**, **DOSBox Staging**, **ScummVM**, and dynamically linked **Pygame** builds. We have **not** tested these ourselves yet — PRs or issue reports with real results are welcome.
+
+### What Will NOT Work
+- **3D / GPU apps:** Anything requiring OpenGL, Vulkan, Metal, or `SDL_GPU` contexts (e.g. modern 3D games, hardware-only shaders).
+- **Statically linked SDL2 binaries:** `sdlk run` relies on `SDL_DYNAMIC_API` / `DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH`; binaries that statically embed SDL2 without dynamic API hooks bypass `sdl-kitty`.
+- **Non-Kitty terminals:** Apple Terminal, Windows Terminal, and plain xterm cannot display Kitty graphics.
 
 ### Built-in Hotkeys (Every `sdlk run` App)
 - **`F12`**: Toggle the live glassmorphic performance HUD (FPS, frame time sparkline, transport mode, wire KB/f, dirty %).
@@ -25,14 +30,23 @@
 
 ## SDL over SSH (Without X11 Forwarding)
 
-Because Kitty graphics escape codes travel right over the SSH PTY stream, you can run SDL3/SDL2 graphical apps on a remote Linux or macOS box directly inside your local **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, or **Rex** terminal — no XQuartz, no VNC, no port forwarding.
+Because Kitty graphics escape codes travel right over the SSH PTY stream, SDL3/SDL2 graphical apps on a remote Linux or macOS host can render directly inside your local **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, or **Rex** terminal — no XQuartz, no VNC, no port forwarding.
 
-### What `sdl-kitty` does automatically over `SSH_CONNECTION`
-1. **XTVERSION identification:** Queries the *local* terminal over the PTY (`CSI > 0 q`), so remote `sdl-kitty` knows your exact local terminal + version even when `TERM_PROGRAM` isn't forwarded by `sshd`.
-2. **Direct compressed transport (`o=z`, level 4):** Disables local POSIX SHM (`t=s`) over SSH and automatically raises zlib compression level (`SDL_KITTY_ZLIB_LEVEL=4`) for ~2× smaller wire payloads.
-3. **Non-blocking latest-frame drop (`SDL_KITTY_ASYNC_DROP=1`):** Auto-enabled over `SSH_CONNECTION` so a slow WAN link never stalls the app's game/UI loop; if the PTY is still draining an old full frame, intermediate full frames are dropped while incremental `a=f` dirty edits stay lossless.
-4. **GPU-side scroll-compose (`a=c`):** On scrolling games or UIs, `libkittyops` copies unchanged pixels inside the local terminal's GPU memory (`a=c`) and transmits only the newly exposed edge strip — cutting SSH bandwidth by **4–50×**.
-5. **OSC 52 clipboard:** Copy/paste inside remote SDL/ImGui apps syncs directly with your local system clipboard over the PTY.
+### What `sdl-kitty` does automatically when `SSH_CONNECTION` is set
+1. **XTVERSION identification:** Queries your *local* terminal over the PTY (`CSI > 0 q`), so remote `sdl-kitty` identifies the terminal and version even when `TERM_PROGRAM` is stripped by `sshd`.
+2. **Forces compressed direct transport (`o=z`, level 4):** Skips local POSIX SHM (`t=s`) and switches full-frame transmit to parallel RFC 1950 zlib level 4 instead of uncompressed base64.
+3. **Non-blocking latest-frame drop (`SDL_KITTY_ASYNC_DROP=1`):** Swaps the newest full `a=T` frame into a pending mailbox so a slow WAN link never stalls the app's simulation loop, while keeping sparse `a=f` dirty edits lossless.
+4. **OSC 52 clipboard:** Copy/paste inside remote SDL/ImGui apps syncs with your local clipboard over the PTY.
+
+### Measured `SSH_CONNECTION` PTY Verification
+Tested with `SSH_CONNECTION` set and `TERM_PROGRAM` stripped (`TERM=xterm-256color`, XTVERSION → `ghostty 1.4.0`, 1200×800 framebuffer):
+- `imgui_sdlrenderer3`: **30 KB total wire across 46 frames (~0.65 KB/frame)** (`XTVERSION=yes`, `SHM=off`, `full o=z=on`, `a=f=on`)
+- `nuklear_sdl3_renderer`: **35 KB total wire across 3 frames** (`XTVERSION=yes`, `SHM=off`, `full o=z=on`, `a=f=on`)
+
+### Honest SSH Caveats
+- **Audio is local to the remote host:** SDL audio does not tunnel over SSH; pass `-an` to `ffplay` or mute remote games.
+- **`a=c` scroll-compose over SSH:** Automatically disabled when `SDL_KITTY_ASYNC_DROP=1` is active (dropping a full frame during ping-pong compose would desync frame buffers). On fast LAN/Tailscale links, pass `SDL_KITTY_ASYNC_DROP=0` to enable `a=c` scroll-compose over SSH.
+- **High-latency WAN links:** For full-motion video or full-screen 1080p scrolling over slow WAN connections, cap resolution (`SDL_KITTY_FB_MAX=960x540`) and raise compression (`SDL_KITTY_ZLIB_LEVEL=6`).
 
 ### Quick SSH Test
 ```bash
@@ -41,11 +55,5 @@ curl -fsSL https://raw.githubusercontent.com/visionik/sdl-kitty/main/scripts/ins
 
 # From your local Kitty / Ghostty / Rex / WezTerm:
 ssh user@remote-host -t "sdlk demo"
-# Or run a remote SDL app with live bandwidth HUD:
 ssh user@remote-host -t "sdlk run --hud ffplay -an sample.mp4"
 ```
-
-### Tuning Knobs for Slow Links
-- `SDL_KITTY_ZLIB_LEVEL=6` — tighter compression on high-latency WAN links.
-- `SDL_KITTY_FB_MAX=960x540` — cap internal framebuffer resolution to reduce wire bytes further.
-- `SDL_KITTY_HUD=1` — monitor real-time `WIRE KB/f · MB/s` and frame drops live.

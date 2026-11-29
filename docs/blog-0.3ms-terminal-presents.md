@@ -93,14 +93,24 @@ Across 10 arcade titles (`mslug`, `1942`, `galaga`, `robby`, `dkong`, `pacman`, 
 
 ---
 
+## What Doesn't Work Yet (Honest Limitations)
+
+- **Software framebuffer only:** No OpenGL, Vulkan, Metal, or 3D GPU apps yet — only `GetWindowSurface` and 2D `SDL_RENDER_DRIVER=software`.
+- **Requires a Kitty-graphics terminal:** Ghostty, Kitty, WezTerm, iTerm2, or Rex (not Apple Terminal or Windows Terminal).
+- **Per-terminal caveats:** WezTerm currently needs upstream [#8281](https://github.com/wezterm/wezterm/issues/8281) before `a=f` dirty edits repaint; Ghostty needs 1.4+ for `a=f`; Rex has a 10 MiB storage limit and direct `o=z` only.
+- **Audio over SSH:** Graphics, input, and OSC 52 clipboard work over SSH (auto-switching to parallel `o=z` level 4 + non-blocking `async_drop`), but audio plays on the remote host running SDL.
+
+---
+
 ## Try It in 15 Seconds
 
 ```bash
+brew tap visionik/tap
 brew install visionik/tap/sdl-kitty
 sdlk demo                  # Fireworks, Dear ImGui, mouse paint
 sdlk mame-roms             # Free legal ROMs from mamedev.org
 sdlk mame --hud robby      # Play in your terminal with live perf HUD
-sdlk run ffplay video.mp4  # Run unmodified SDL2/SDL3 apps
+sdlk run ffplay -an video.mp4  # Run unmodified dynamically-linked SDL2/SDL3 apps
 ```
 
 Or install the standalone Python accelerator (`pip install kittyops`, wheels for macOS arm64/x86_64, Linux x86_64/aarch64, and Windows x64) used by [`pixcell[fast]`](https://github.com/visionik/pixcell) and [Deft Console](https://github.com/deftai/console).

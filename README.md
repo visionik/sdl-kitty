@@ -8,9 +8,10 @@ SDL3 (and SDL2 via bundled `sdl2-compat`) video driver that presents through the
 
 ![sdl-kitty showcase: MAME, Arcade, Dear ImGui, and inline Geist ImGui cards running in the terminal](docs/assets/showcase.png)
 
-Run real SDL3 and SDL2 apps (**MAME**, **FFplay**, **Dear ImGui**, **Nuklear**, **Doom**, **ScummVM**) inside **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, or **Rex** — locally or **over SSH without X11 forwarding**:
+Run real SDL3 and SDL2 apps (**MAME**, **FFplay**, **Dear ImGui**, **Nuklear**, and bundled demos) inside **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, or **Rex** — locally or **over SSH without X11 forwarding**:
 
 ```bash
+brew tap visionik/tap
 brew install visionik/tap/sdl-kitty
 sdlk setup
 ```
@@ -63,7 +64,15 @@ Software-framebuffer path only (`GetWindowSurface` / `UpdateWindowSurface`). No 
 | Per-terminal facts + tuning (TOML, compiled in) | yes (`config/terminals.toml` from [terminal-facts](https://github.com/visionik/terminal-facts), `config/sdl-kitty.toml`) |
 | Parallel RFC 1950 zlib + fused diff + async PTY | yes (Apple GCD on macOS, persistent pthread pool on Linux) |
 | Driver-level HUD toast (`SDL_KITTY_OVERLAY`) | yes (multi-line, fade, `toggle=F1`, live `file=` trigger) |
-| OpenGL / GPU | no |
+| OpenGL / Vulkan / Metal / 3D GPU | **no** (software framebuffer & 2D `SDL_RENDER_DRIVER=software` only) |
+
+### Honest Limitations (What Doesn't Work Yet)
+
+- **No 3D GPU / OpenGL / Vulkan / Metal:** Only software framebuffers (`GetWindowSurface`) and 2D `SDL_Renderer` software rendering (`SDL_RENDER_DRIVER=software`) work. 3D games and apps requiring an OpenGL/Vulkan/Metal context will not run.
+- **Kitty-graphics terminal required:** Works in **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, and **Rex**. Does not work in Apple Terminal, Windows Terminal, or plain xterm/VT100.
+- **Terminal-specific quirks:** **WezTerm** lacks `a=f` display refresh until upstream [#8281](https://github.com/wezterm/wezterm/issues/8281) (falls back to full-frame updates); **Ghostty** requires 1.4+ for `a=f` dirty edits; **Rex** has a 10 MiB image storage cap and uses direct `o=z` (no SHM).
+- **Over SSH:** Graphics, keyboard/mouse, and OSC 52 clipboard work over SSH (auto-switching to parallel `o=z` level 4 + non-blocking `async_drop`). **Audio is not tunneled over SSH** (plays on the remote host running SDL), and `a=c` scroll-compose auto-disables when `async_drop` is active (pass `SDL_KITTY_ASYNC_DROP=0` to force `a=c` on fast LAN links).
+- **SDL2 interception (`sdl2-compat`):** `sdlk run` works on dynamically linked SDL2 binaries via `SDL_DYNAMIC_API` (verified on Homebrew `ffplay` and MAME); statically linked SDL2 binaries cannot be intercepted.
 
 ### Performance
 
@@ -84,7 +93,7 @@ See [CHANGELOG.md](CHANGELOG.md) for recent changes.
 ## Docs
 
 - [How We Hit 0.3 ms 1080p Terminal Presents](docs/blog-0.3ms-terminal-presents.md) — technical architecture & benchmark deep-dive
-- [Running Real SDL2/SDL3 Apps & SDL over SSH](docs/apps-and-ssh.md) — `ffplay`, MAME, Doom, ScummVM, and X11-free SSH guide
+- [Running Real SDL2/SDL3 Apps & SDL over SSH](docs/apps-and-ssh.md) — verified apps (`MAME`, `ffplay`, Dear ImGui, Nuklear) and X11-free SSH guide
 - [Upstream SDL3 Diff & Integration Notes](docs/upstream-sdl-diff.md) — 42-line upstream footprint & driver map
 - [Performance optimization journal](docs/perf-journal.md) — 40-pass benchmark & architecture log
 - [Framebuffer placement, mouse, and Rex lessons](docs/framebuffer-placement-and-mouse.md)
