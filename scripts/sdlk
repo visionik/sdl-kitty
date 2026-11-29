@@ -8,25 +8,47 @@ set -euo pipefail
 SDLK_VERSION="${SDLK_VERSION:-0.6.2}"
 
 # ---------------------------------------------------------------------------
-# Path resolution (installed prefix OR in-tree repo checkout)
+# Path resolution (installed prefix OR in-tree repo checkout — zero forks in common case)
 # ---------------------------------------------------------------------------
-resolve_script_path() {
-  local p="$1" dir target
-  while [ -L "$p" ]; do
-    dir="$(cd -P "$(dirname "$p")" && pwd)"
-    target="$(readlink "$p")"
-    case "$target" in
-      /*) p="$target" ;;
-      *)  p="${dir}/${target}" ;;
-    esac
-  done
-  dir="$(cd -P "$(dirname "$p")" && pwd)"
-  printf '%s/%s\n' "$dir" "$(basename "$p")"
+is_macos() {
+  case "${OSTYPE:-}" in
+    darwin*|Darwin*) return 0 ;;
+    '') [ "$(uname -s)" = "Darwin" ] && return 0 ;;
+  esac
+  return 1
 }
 
-SCRIPT_REAL="$(resolve_script_path "$0")"
-SCRIPT_DIR="$(dirname "$SCRIPT_REAL")"
-PREFIX="$(cd -P "${SCRIPT_DIR}/.." && pwd)"
+_SCRIPT_P="$0"
+while [ -L "$_SCRIPT_P" ]; do
+  _d="${_SCRIPT_P%/*}"
+  [ "$_d" = "$_SCRIPT_P" ] && _d="."
+  _d="$(cd -P "$_d" && pwd)"
+  _t="$(readlink "$_SCRIPT_P")"
+  case "$_t" in
+    /*) _SCRIPT_P="$_t" ;;
+    *)  _SCRIPT_P="${_d}/${_t}" ;;
+  esac
+done
+case "$_SCRIPT_P" in
+  /*/*)
+    SCRIPT_DIR="${_SCRIPT_P%/*}"
+    case "$SCRIPT_DIR" in
+      */*) PREFIX="${SCRIPT_DIR%/*}" ;;
+      *)   PREFIX="/" ;;
+    esac
+    case "$PREFIX" in
+      *..*|*/./*) PREFIX="$(cd -P "${SCRIPT_DIR}/.." && pwd)" ;;
+    esac
+    ;;
+  *)
+    _d="${_SCRIPT_P%/*}"
+    [ "$_d" = "$_SCRIPT_P" ] && _d="."
+    SCRIPT_DIR="$(cd -P "$_d" && pwd)"
+    PREFIX="${SCRIPT_DIR%/*}"
+    [ -z "$PREFIX" ] && PREFIX="/"
+    ;;
+esac
+SCRIPT_REAL="${SCRIPT_DIR}/${_SCRIPT_P##*/}"
 
 LIB_PATH=""
 LIB_DIR=""
@@ -75,7 +97,7 @@ if [ "$INSTALL_MODE" = "repo" ]; then
             "${PREFIX}/build/third_party/sdl2-compat/libSDL2-2.0.so.0"; do
     if [ -f "$_c" ]; then
       LIB2_PATH="$_c"
-      LIB2_DIR="$(dirname "$_c")"
+      LIB2_DIR="${_c%/*}"
       break
     fi
   done
@@ -319,7 +341,7 @@ probe_kitty_caps() {
   local resp=""
   local probe_bin="${DEMOS_DIR}/sdl_kitty_ask"
   if [ -x "$probe_bin" ]; then
-    if [ "$(uname -s)" = "Darwin" ]; then
+    if is_macos; then
       resp="$(DYLD_LIBRARY_PATH="${LIB_DIR}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$probe_bin" --probe-caps 2>/dev/null || true)"
     else
       resp="$(LD_LIBRARY_PATH="${LIB_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$probe_bin" --probe-caps 2>/dev/null || true)"
@@ -398,7 +420,7 @@ export_sdl_env() {
   if [ -n "${LIB2_DIR:-}" ] && [ "$LIB2_DIR" != "$LIB_DIR" ]; then
     lib_paths="${LIB_DIR}:${LIB2_DIR}"
   fi
-  if [ "$(uname -s)" = "Darwin" ]; then
+  if is_macos; then
     export DYLD_LIBRARY_PATH="${lib_paths}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
   else
     export LD_LIBRARY_PATH="${lib_paths}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -1019,17 +1041,24 @@ rom_snap() {
   return 1
 }
 
-demo_preview() {
+_DEMO_PV=""
+demo_preview_var() {
   local id="$1" assets=""
+  _DEMO_PV=""
   if [ "$INSTALL_MODE" = "repo" ]; then
     assets="${PREFIX}/examples/assets"
   else
     assets="${DEMOS_DIR}/assets"
   fi
   case "$id" in
-    dvd|dvd_sprite) [ -f "${assets}/dvd_player_iso.png" ] && printf '%s' "${assets}/dvd_player_iso.png" ;;
-    fireworks)      [ -f "${assets}/lake_night.png" ] && printf '%s' "${assets}/lake_night.png" ;;
+    dvd|dvd_sprite) [ -f "${assets}/dvd_player_iso.png" ] && _DEMO_PV="${assets}/dvd_player_iso.png" ;;
+    fireworks)      [ -f "${assets}/lake_night.png" ] && _DEMO_PV="${assets}/lake_night.png" ;;
   esac
+}
+
+demo_preview() {
+  demo_preview_var "$1"
+  [ -n "$_DEMO_PV" ] && printf '%s' "$_DEMO_PV"
 }
 
 # Collect ROM search directories (zero subshells).
@@ -1884,8 +1913,8 @@ cmd_demo() {
   local name="${1:-}"
   if [ "$list_mode" -eq 1 ]; then
     if [ "$json_out" -eq 1 ]; then
-      printf '{"demos_dir":%s,"demos":[' "$(json_str "$DEMOS_DIR")"
-      local first=1 entry id rest bin desc avail pv
+      printf '{"demos_dir":'; json_str "$DEMOS_DIR"; printf ',"demos":['
+      local first=1 entry id rest bin desc avail
       for entry in "${DEMO_CATALOG[@]}"; do
         id="${entry%%|*}"
         rest="${entry#*|}"
@@ -1893,11 +1922,14 @@ cmd_demo() {
         desc="${rest#*|}"
         avail="false"
         [ -x "${DEMOS_DIR}/${bin}" ] && avail="true"
-        pv="$(demo_preview "$id" 2>/dev/null || true)"
+        demo_preview_var "$id"
         [ "$first" -eq 0 ] && printf ','
         first=0
-        printf '{"id":%s,"binary":%s,"description":%s,"available":%s,"preview":%s}' \
-          "$(json_str "$id")" "$(json_str "$bin")" "$(json_str "$desc")" "$avail" "$(json_str "$pv")"
+        printf '{"id":'; json_str "$id"
+        printf ',"binary":'; json_str "$bin"
+        printf ',"description":'; json_str "$desc"
+        printf ',"available":%s,"preview":' "$avail"; json_str "$_DEMO_PV"
+        printf '}'
       done
       printf ']}\n'
       return 0
@@ -2289,10 +2321,9 @@ EOF
   done
 
   export_sdl_env
-  local lib_var="LD_LIBRARY_PATH" lib_val="${LD_LIBRARY_PATH:-}"
-  if [ "$(uname -s)" = "Darwin" ]; then
+  local lib_var="LD_LIBRARY_PATH"
+  if is_macos; then
     lib_var="DYLD_LIBRARY_PATH"
-    lib_val="${DYLD_LIBRARY_PATH:-}"
   fi
 
   local keys=(
@@ -2318,18 +2349,18 @@ EOF
       v="${!k:-}"
       [ "$first" -eq 0 ] && printf ','
       first=0
-      printf '%s:%s' "$(json_str "$k")" "$(json_str "$v")"
+      json_str "$k"; printf ':'; json_str "$v"
     done
     printf '}\n'
   elif [ "$fmt" = "fish" ]; then
     for k in "${keys[@]}"; do
       v="${!k:-}"
-      printf 'set -gx %s %s;\n' "$k" "$(sh_quote "$v")"
+      printf 'set -gx %s ' "$k"; sh_quote "$v"; printf ';\n'
     done
   else
     for k in "${keys[@]}"; do
       v="${!k:-}"
-      printf 'export %s=%s\n' "$k" "$(sh_quote "$v")"
+      printf 'export %s=' "$k"; sh_quote "$v"; printf '\n'
     done
   fi
 }
@@ -2543,26 +2574,28 @@ EOF
     if [ "$lib3_ok" = "true" ] && { [ "$has_tty" = "false" ] || [ "$gfx_ok" = "true" ]; }; then
       overall_ok="true"
     fi
-    printf '{"version":%s,"install_mode":%s,"prefix":%s,"config_file":%s,"config_exists":%s,' \
-      "$(json_str "$SDLK_VERSION")" "$(json_str "$INSTALL_MODE")" "$(json_str "$PREFIX")" \
-      "$(json_str "$CONFIG_ENV_FILE")" "$cfg_exists"
-    printf '"lib_sdl3":{"path":%s,"ok":%s},"lib_sdl2":{"path":%s,"ok":%s},' \
-      "$(json_str "$LIB_PATH")" "$lib3_ok" "$(json_str "$LIB2_PATH")" "$lib2_ok"
-    printf '"facts":{"path":%s,"ok":%s},"profiles":{"path":%s,"ok":%s},' \
-      "$(json_str "$FACTS_PATH")" "$facts_ok" "$(json_str "$PROFILES_PATH")" "$profiles_ok"
-    printf '"terminal":{"kind":%s,"term":%s,"term_program":%s,"version":%s,"ssh":%s},' \
-      "$(json_str "$term_kind")" "$(json_str "${TERM:-}")" "$(json_str "${TERM_PROGRAM:-}")" \
-      "$(json_str "${TERM_PROGRAM_VERSION:-}")" "$ssh_flag"
-    printf '"probes":{"tty":%s,"kitty_graphics":%s,"kitty_keyboard":%s},' \
-      "$has_tty" "$gfx_ok" "$kb_ok"
-    printf '"mame":{"path":%s,"ok":%s,"sdl_linkage":%s},' \
-      "$(json_str "$mame_bin")" "$mame_ok" "$(json_str "$mame_link")"
-    printf '"roms":{"count":%d,"dirs":[' "$rom_count"
+    printf '{"version":'; json_str "$SDLK_VERSION"
+    printf ',"install_mode":'; json_str "$INSTALL_MODE"
+    printf ',"prefix":'; json_str "$PREFIX"
+    printf ',"config_file":'; json_str "$CONFIG_ENV_FILE"
+    printf ',"config_exists":%s,"lib_sdl3":{"path":' "$cfg_exists"; json_str "$LIB_PATH"
+    printf ',"ok":%s},"lib_sdl2":{"path":' "$lib3_ok"; json_str "$LIB2_PATH"
+    printf ',"ok":%s},"facts":{"path":' "$lib2_ok"; json_str "$FACTS_PATH"
+    printf ',"ok":%s},"profiles":{"path":' "$facts_ok"; json_str "$PROFILES_PATH"
+    printf ',"ok":%s},"terminal":{"kind":' "$profiles_ok"; json_str "$term_kind"
+    printf ',"term":'; json_str "${TERM:-}"
+    printf ',"term_program":'; json_str "${TERM_PROGRAM:-}"
+    printf ',"version":'; json_str "${TERM_PROGRAM_VERSION:-}"
+    printf ',"ssh":%s},"probes":{"tty":%s,"kitty_graphics":%s,"kitty_keyboard":%s},' \
+      "$ssh_flag" "$has_tty" "$gfx_ok" "$kb_ok"
+    printf '"mame":{"path":'; json_str "$mame_bin"
+    printf ',"ok":%s,"sdl_linkage":' "$mame_ok"; json_str "$mame_link"
+    printf '},"roms":{"count":%d,"dirs":[' "$rom_count"
     local first=1 d
     for d in ${_ROM_SEARCH_DIRS[@]+"${_ROM_SEARCH_DIRS[@]}"}; do
       [ "$first" -eq 0 ] && printf ','
       first=0
-      printf '%s' "$(json_str "$d")"
+      json_str "$d"
     done
     local fixes=()
     if [ "$lib3_ok" != "true" ]; then
@@ -2593,7 +2626,7 @@ EOF
     for fx in ${fixes[@]+"${fixes[@]}"}; do
       [ "$first" -eq 0 ] && printf ','
       first=0
-      printf '%s' "$(json_str "$fx")"
+      json_str "$fx"
     done
     printf '],"ok":%s}\n' "$overall_ok"
     return 0
