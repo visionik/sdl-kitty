@@ -1368,8 +1368,8 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         draw_styled_well(dl, t0, t1, theme, false);
 
         /* Compute proportional column widths from actual header + sample cell widths */
-        const float cell_sz = font_size * 0.76f;
-        const float hdr_sz = font_size * 0.68f;
+        const float cell_sz = font_size * 0.90f;
+        const float hdr_sz = font_size * 0.82f;
         const float inner_tbl_w = (t1.x - t0.x) - 20.0f;
         std::vector<float> col_w(ncols, 80.0f);
         float sum_w = 0.0f;

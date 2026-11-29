@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.7.1}"
+SDLK_VERSION="${SDLK_VERSION:-0.8.0}"
 
 # ---------------------------------------------------------------------------
 # Path resolution (installed prefix OR in-tree repo checkout — zero forks in common case)
@@ -449,31 +449,53 @@ query_term_retina() {
   RETINA_CELL_W=16; RETINA_CELL_H=32
   RETINA_FB_MAX=""; RETINA_PLACE_CELLS="1"; RETINA_EFF_CELL_H=""
 
-  local sz=""
-  sz="$(stty size </dev/tty 2>/dev/null || true)"
-  if [ -n "$sz" ]; then
-    RETINA_ROWS="${sz%% *}"
-    RETINA_COLS="${sz##* }"
+  # Fast, race-free kernel TIOCGWINSZ first (populates rows, cols, xpixel, ypixel
+  # natively in Kitty, Ghostty, WezTerm, iTerm2, and Rex without PTY round-trips).
+  local wsz=""
+  if command -v python3 >/dev/null 2>&1; then
+    wsz="$(python3 -c 'import fcntl,termios,struct
+with open("/dev/tty","rb") as f:
+ r,c,x,y=struct.unpack("HHHH",fcntl.ioctl(f,termios.TIOCGWINSZ,b"\0"*8))
+ print(r,c,x,y)' 2>/dev/null || true)"
   fi
-  [ "$RETINA_COLS" -lt 20 ] && RETINA_COLS=80
-  [ "$RETINA_ROWS" -lt 8 ] && RETINA_ROWS=24
+  if [ -n "$wsz" ]; then
+    local wr wc wx wy
+    read -r wr wc wx wy <<EOF
+$wsz
+EOF
+    case "$wr" in *[!0-9]*|"") ;; *) [ "$wr" -ge 8 ] && RETINA_ROWS="$wr" ;; esac
+    case "$wc" in *[!0-9]*|"") ;; *) [ "$wc" -ge 20 ] && RETINA_COLS="$wc" ;; esac
+    case "$wx" in *[!0-9]*|"") ;; *) [ "$wx" -ge 320 ] && RETINA_PX_W="$wx" ;; esac
+    case "$wy" in *[!0-9]*|"") ;; *) [ "$wy" -ge 200 ] && RETINA_PX_H="$wy" ;; esac
+  fi
 
-  local old_stty="" rep=""
-  old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
-  if [ -n "$old_stty" ]; then
-    stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
-    printf '\033[14t' >/dev/tty 2>/dev/null || true
-    IFS= read -r -d 't' -t 1 rep </dev/tty 2>/dev/null || true
-    stty "$old_stty" </dev/tty 2>/dev/null || true
-    case "$rep" in
-      *"4;"*";"*)
-        local rest="${rep#*4;}"
-        local hp="${rest%%;*}"
-        local wp="${rest#*;}"
-        case "$wp" in *[!0-9]*|"") ;; *) RETINA_PX_W="$wp" ;; esac
-        case "$hp" in *[!0-9]*|"") ;; *) RETINA_PX_H="$hp" ;; esac
-        ;;
-    esac
+  if [ "$RETINA_PX_W" -lt 320 ] || [ "$RETINA_PX_H" -lt 200 ]; then
+    local sz=""
+    sz="$(stty size </dev/tty 2>/dev/null || true)"
+    if [ -n "$sz" ]; then
+      RETINA_ROWS="${sz%% *}"
+      RETINA_COLS="${sz##* }"
+    fi
+    [ "$RETINA_COLS" -lt 20 ] && RETINA_COLS=80
+    [ "$RETINA_ROWS" -lt 8 ] && RETINA_ROWS=24
+
+    local old_stty="" rep=""
+    old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
+    if [ -n "$old_stty" ]; then
+      stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
+      printf '\033[14t' >/dev/tty 2>/dev/null || true
+      IFS= read -r -d 't' -t 1 rep </dev/tty 2>/dev/null || true
+      stty "$old_stty" </dev/tty 2>/dev/null || true
+      case "$rep" in
+        *"4;"*";"*)
+          local rest="${rep#*4;}"
+          local hp="${rest%%;*}"
+          local wp="${rest#*;}"
+          case "$wp" in *[!0-9]*|"") ;; *) RETINA_PX_W="$wp" ;; esac
+          case "$hp" in *[!0-9]*|"") ;; *) RETINA_PX_H="$hp" ;; esac
+          ;;
+      esac
+    fi
   fi
 
   if [ "$RETINA_PX_W" -ge 320 ] && [ "$RETINA_PX_H" -ge 200 ]; then
@@ -481,6 +503,14 @@ query_term_retina() {
     RETINA_CELL_H=$(( RETINA_PX_H / RETINA_ROWS ))
     [ "$RETINA_CELL_W" -lt 6 ] && RETINA_CELL_W=16
     [ "$RETINA_CELL_H" -lt 12 ] && RETINA_CELL_H=32
+    # Some macOS terminals report 1x logical points in CSI 14t; double to 2x Retina
+    # pixels when cell_h looks like 1x (<=26px) so Retina displays stay razor-sharp.
+    if [ "$(uname -s 2>/dev/null || true)" = "Darwin" ] && [ "$RETINA_CELL_H" -le 26 ]; then
+      RETINA_PX_W=$(( RETINA_PX_W * 2 ))
+      RETINA_PX_H=$(( RETINA_PX_H * 2 ))
+      RETINA_CELL_W=$(( RETINA_CELL_W * 2 ))
+      RETINA_CELL_H=$(( RETINA_CELL_H * 2 ))
+    fi
 
     local is_rex=0
     if [ "${TERM_PROGRAM:-}" = "rex" ] || [ -n "${REX_SESSION:-}" ]; then
@@ -528,6 +558,9 @@ compute_retina_strip() {
   local cw="$RETINA_CELL_W" ch="$RETINA_CELL_H"
 
   local vp_cols="$cols"
+  local max_px_cols=$(( 2400 / cw ))
+  [ "$max_px_cols" -lt 60 ] && max_px_cols=60
+  [ "$vp_cols" -gt "$max_px_cols" ] && vp_cols="$max_px_cols"
   local fb_w=$(( vp_cols * cw ))
   [ "$fb_w" -gt "$RETINA_PX_W" ] && fb_w="$RETINA_PX_W"
 
@@ -558,8 +591,11 @@ compute_retina_strip() {
   [ "$vp_rows" -gt "$rows" ] && vp_rows="$rows"
 
   local fb_h=$(( vp_rows * ch ))
-  local start_col=$(( (cols - vp_cols) / 2 + 1 ))
-  [ "$start_col" -lt 1 ] && start_col=1
+  local start_col=1
+  if [ "${SDLK_CENTER:-0}" = "1" ]; then
+    start_col=$(( (cols - vp_cols) / 2 + 1 ))
+    [ "$start_col" -lt 1 ] && start_col=1
+  fi
 
   local start_row=$(( (rows - vp_rows) / 2 + 1 ))
   if [ "${SDLK_CENTER:-0}" != "1" ]; then
@@ -601,7 +637,9 @@ compute_retina_strip() {
 
   STRIP_VP="${start_col},${start_row},${vp_cols},${vp_rows}"
   STRIP_FB="${fb_w}x${fb_h}"
-  STRIP_PLACE="0"
+  # Always place into the exact cell rect (c=vp_cols, r=vp_rows): 1:1 on Retina
+  # when fb == vp*cell, prevents half-size on 1x-CSI hosts, and avoids Kitty flicker.
+  STRIP_PLACE="1"
   STRIP_CELL_H="$ch"
   STRIP_FB_MAX="0"
   STRIP_START_ROW="$start_row"
@@ -649,6 +687,13 @@ run_imgui_ask() {
   export_sdl_env
   _strip_begin_tty
 
+  # On macOS Kitty, OpenGL 4.1 lacks glCopyImageSubData so partial a=f edits
+  # can flicker during interactive widget redraws; full SHM a=T is rock-solid.
+  local dirty_bw_def="${SDL_KITTY_DIRTY_BW:-}"
+  if [ -z "$dirty_bw_def" ] && is_macos && { [ -n "${KITTY_WINDOW_ID:-}" ] || [ "${TERM:-}" = "xterm-kitty" ]; }; then
+    dirty_bw_def="0"
+  fi
+
   : >"$err_log"
   local rc=0
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
@@ -659,6 +704,7 @@ run_imgui_ask() {
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
   SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
   SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
+  SDL_KITTY_DIRTY_BW="$dirty_bw_def" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -679,6 +725,13 @@ run_imgui_panel() {
   export_sdl_env
   _strip_begin_tty
 
+  # On macOS Kitty, OpenGL 4.1 lacks glCopyImageSubData so partial a=f edits
+  # can flicker during interactive widget redraws; full SHM a=T is rock-solid.
+  local dirty_bw_def="${SDL_KITTY_DIRTY_BW:-}"
+  if [ -z "$dirty_bw_def" ] && is_macos && { [ -n "${KITTY_WINDOW_ID:-}" ] || [ "${TERM:-}" = "xterm-kitty" ]; }; then
+    dirty_bw_def="0"
+  fi
+
   : >"$err_log"
   local rc=0
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
@@ -689,6 +742,7 @@ run_imgui_panel() {
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
   SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
   SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
+  SDL_KITTY_DIRTY_BW="$dirty_bw_def" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -750,15 +804,17 @@ run_imgui_inline_card() {
   # True 1:1 physical Retina pixel sizing when CSI 14t succeeded (zero GPU stretch!)
   local fb_w=0 fb_h=0 place_c="1" eff_ch="$RETINA_CELL_H"
   if [ "$RETINA_PX_W" -ge 320 ] && [ "$RETINA_PX_H" -ge 200 ]; then
-    fb_w=$(( RETINA_PX_W - RETINA_CELL_W * 2 ))
-    [ "$fb_w" -gt 2400 ] && fb_w=2400
+    local max_vp_w=$(( 2400 / RETINA_CELL_W ))
+    [ "$max_vp_w" -lt 60 ] && max_vp_w=60
+    [ "$vp_w" -gt "$max_vp_w" ] && vp_w="$max_vp_w"
+    fb_w=$(( vp_w * RETINA_CELL_W ))
     [ "$fb_w" -lt 640 ] && fb_w=640
+    local max_rows_px=$(( 2400000 / (fb_w * RETINA_CELL_H) ))
+    [ "$max_rows_px" -lt 6 ] && max_rows_px=6
+    [ "$vp_h" -gt "$max_rows_px" ] && vp_h="$max_rows_px"
     fb_h=$(( vp_h * RETINA_CELL_H ))
-    local max_h=$(( 2400000 / fb_w ))
-    [ "$max_h" -gt 1200 ] && max_h=1200
-    [ "$fb_h" -gt "$max_h" ] && fb_h="$max_h"
     [ "$fb_h" -lt 220 ] && fb_h=220
-    place_c="0"
+    place_c="1"
   else
     fb_w=$((vp_w * 16))
     fb_h=$((vp_h * 32))
@@ -887,6 +943,13 @@ run_imgui_card() {
   export_sdl_env
   _strip_begin_tty
 
+  # On macOS Kitty, OpenGL 4.1 lacks glCopyImageSubData so partial a=f edits
+  # can flicker during interactive widget redraws; full SHM a=T is rock-solid.
+  local dirty_bw_def="${SDL_KITTY_DIRTY_BW:-}"
+  if [ -z "$dirty_bw_def" ] && is_macos && { [ -n "${KITTY_WINDOW_ID:-}" ] || [ "${TERM:-}" = "xterm-kitty" ]; }; then
+    dirty_bw_def="0"
+  fi
+
   : >"$err_log"
   local rc=0
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
@@ -897,6 +960,7 @@ run_imgui_card() {
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
   SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
   SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
+  SDL_KITTY_DIRTY_BW="$dirty_bw_def" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -3292,9 +3356,9 @@ EOF
       if [ -t 1 ]; then
         local nlines=0
         nlines="$(wc -l <"$in_file" 2>/dev/null | tr -d ' ' || echo 8)"
-        local want_r=$((nlines + 6))
-        [ "$want_r" -gt 24 ] && want_r=24
-        [ "$want_r" -lt 8 ] && want_r=8
+        local want_r=$((nlines + 8))
+        [ "$want_r" -gt 26 ] && want_r=26
+        [ "$want_r" -lt 12 ] && want_r=12
         run_imgui_inline_card "$want_r" "${targs[@]}" --static "$title"
       else
         column -t -s "$sep" "$in_file" 2>/dev/null || cat "$in_file"

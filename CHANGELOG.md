@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] — 2026-11-29
+
+### Added
+- **6 live-switchable UI design languages (`Ctrl+Y`, `--style`, `sdlk config set style`):**
+  - `mica` *(default)*: Fluent/Mica aesthetic with right `— □ ×` caption strip, short left accent pill on focus rows, crisp 5px beveled buttons, thin progress rail, and double-ring slider thumb.
+  - `aqua`: Liquid Glass translucent frosted sheet over an 18-ring Gaussian aurora bokeh backdrop, 3 left colored traffic-light dots, glossy capsule focus, and liquid pill CTA.
+  - `platinum`: Classic 90s desktop chrome with 6-line titlebar pinstripes, top-left close box + top-right zoom & collapse boxes, sunken 3D well, double-ringed default Confirm button, and barber-pole striped progress bar.
+  - `cube`: NeXTSTEP-inspired workstation look with solid jet-black titlebar (`_` miniaturize, `×` close), chiseled 0px 2-tone bevels, and return-key `↩` mark on primary CTA.
+  - `minimal`: Swiss / Dieter Rams editorial layout with zero chrome, hairline rules, and bare typographic shortcuts.
+  - `neon`: Perspective floor grid, scanlines, 45° chamfered octagonal HUD, 3-pass additive bloom, corner targeting brackets, diamond reticle, and laser `>` focus rail.
+  - Orthogonal to all 5 color themes (`Ctrl+T`); `Ctrl+S` persists both active style (`SDL_KITTY_ASK_STYLE`) and theme (`SDL_KITTY_ASK_THEME`).
+- **Inline 1:1 physical Retina strip default (`scripts/sdlk`):** interactive widgets (`ask`, `confirm`, `input`, `slider`, `progress`, `file`, `table`, `write`, `pager`) now flow inline directly below terminal text via `CSI 14t` + `DSR \033[6n`, render at exact 1:1 physical Retina pixels matching native terminal glyph size, and cleanly reclaim only their strip on exit without wiping scrollback (`SDLK_CENTER=1` or `SDLK_FULLSCREEN=1` to opt out).
+- **6-panel style showcase (`docs/assets/styles-showcase.png`)** and automated `test_ui_styles` assertions in `tests/kitty_sdlk_widgets_test.py` verifying all 6 distinct renders and live `Ctrl+Y` CSI-u morphing.
+
+### Fixed
+- **Cached backdrop vector strokes (`GlassFrameCache::blit()`):** call `bg_dl._SetPixelDensity(1.0f)` after `_ResetForNewFrame()` so all `AddLine`/`AddPolyline`/`AddRect` strokes in cached style backdrops render crisply.
+- **Cross-terminal Retina scaling & flicker elimination:** use `SDL_KITTY_PLACE_CELLS=1` with exact 1:1 `fb_w = vp_cols * cell_w` capping, double 1× macOS `CSI 14t` logical dimensions to 2× Retina pixels, and align `responsive_font_size()` (`0.96 × cell_h`) and table cell sizes (`0.90×` / `0.82×`) to match surrounding terminal text across Ghostty, Kitty, WezTerm, iTerm2, and Rex.
+- **macOS bash 3.2 `CSI 14t` / `DSR 6n` escape parsing:** read with `IFS= read -r -d 't'` / `-d 'R'` to eliminate 100ms stalls and stray `\033` bytes.
+
 ## [0.7.1] — 2026-11-29
 
 ### Added

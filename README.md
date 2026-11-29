@@ -40,19 +40,24 @@ sdlk doctor                  # probe Kitty graphics & keyboard support + MAME li
 
 ![sdlk ask with '/' fuzzy search & live Retina preview pane alongside sdlk progress with liquid-gradient bars and live throughput sparkline](docs/assets/widgets.png)
 
-### Standalone Retina `gum` Drop-In (`alias gum='sdlk gum'`)
+### Standalone Retina `gum` Drop-In (`alias gum='sdlk gum'`) + 6 Live UI Styles
 
-`sdlk` includes a **100% standalone, zero-external-dependency** Retina pixel-GUI replacement for all **14 Charm `gum` subcommands** — with syntax highlighting, live PNG/code previews, rich Markdown cards (checkboxes, inline code pills, tables), sortable CSV/TSV tables, click-to-caret multi-line editing, live `Ctrl+T` 5-theme switching (`tokyo`, `catppuccin`, `nord`, `amber`, `light`), and automatic plain-TTY / piped fallback:
+`sdlk` includes a **100% standalone, zero-external-dependency** Retina pixel-GUI replacement for all **14 Charm `gum` subcommands** — flowing **inline directly below your terminal text at exact 1:1 physical Retina pixels** without wiping scrollback (`SDLK_CENTER=1` or `SDLK_FULLSCREEN=1` to center/fullscreen). Every widget features syntax highlighting, live PNG/code previews, rich Markdown cards, sortable CSV/TSV tables, click-to-caret multi-line editing, automatic plain-TTY / piped fallback, and **orthogonal live switching**:
+- **`Ctrl+Y`** cycles **6 unmistakable UI design languages** (`mica`, `aqua`, `platinum`, `cube`, `minimal`, `neon`) — or pass `--style <name>` / `sdlk config set style <name>`
+- **`Ctrl+T`** cycles **5 color themes** (`tokyo`, `catppuccin`, `nord`, `amber`, `light`)
+- **`Ctrl+S`** saves your active style + theme to `~/.config/sdl-kitty/env`
+
+![6 live-switchable sdlk UI styles: Mica, Aqua, Platinum, Cube, Minimal, and Neon](docs/assets/styles-showcase.png)
 
 ```bash
 alias gum='sdlk gum'
 
 FILE=$(gum file ./examples)                       # Finder-style browser with live syntax-highlighted code & PNG previews
 ROW=$(cat metrics.csv | gum table)                # Sortable CSV/TSV table with '/' cross-column filter
-NOTES=$(gum write --show-line-numbers)            # Multi-line Retina glass editor (click-to-caret, Ctrl+D submit)
+NOTES=$(gum write --show-line-numbers)            # Multi-line Retina editor (click-to-caret, Ctrl+D submit)
 git diff | gum pager --show-line-numbers          # Smooth-scrolling syntax-highlighted diff/code viewer with '/' search
 cat README.md | gum format                        # Inline scrollback Markdown card (checkboxes, `code` pills, tables)
-gum style --border double "Shipped v0.7!"         # Inline glass banner (or exact UTF-8 box when captured for `gum join`)
+gum style --border double "Shipped v0.8!"         # Inline styled banner (or exact UTF-8 box when captured for `gum join`)
 gum log --level info --structured "Done" ok true  # Fast native structured logging
 ```
 
