@@ -378,6 +378,63 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         assert p_plain.returncode == 0 and plain_out.decode().strip() == "Beta", (
             p_plain.returncode, plain_out, plain_err
         )
+
+        # 13. Structured `sdlk ask --json` (Kitty confirm + plain-TTY cancel)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 100, 1280, 720))
+        def _ctty_json():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p_j = subprocess.Popen(
+            [sdlk, "ask", "--json", "Deploy?", "Staging|us-west", "Prod|us-east"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, preexec_fn=_ctty_json, pass_fds=(slave,),
+        )
+        os.close(slave)
+        p_j.stdin.close()
+        drain_pty(master, 0.50)
+        safe_write(master, b"\x1b[B")
+        drain_pty(master, 0.20)
+        safe_write(master, b"\r")
+        drain_pty(master, 0.30)
+        j_out, j_err = p_j.communicate(timeout=3.0)
+        os.close(master)
+        j_val = json.loads(j_out.decode())
+        assert p_j.returncode == 0 and j_val == {
+            "cancelled": False, "indices": [1], "selected": ["Prod"],
+            "items": [{"index": 1, "label": "Prod", "subtitle": "us-east"}],
+        }, (p_j.returncode, j_val, j_err)
+
+        master, slave = pty.openpty()
+        def _ctty_jc():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p_jc = subprocess.Popen(
+            [sdlk, "ask", "--json", "Pick?", "One|1st", "Two|2nd"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**os.environ, "SDLK_NO_GUI_PROMPT": "1", "TERM": "xterm-256color"},
+            preexec_fn=_ctty_jc, pass_fds=(slave,),
+        )
+        os.close(slave)
+        p_jc.stdin.close()
+        jc_buf = b""
+        sent_q = False
+        t_jc = time.time() + 2.5
+        while time.time() < t_jc and p_jc.poll() is None:
+            r, _, _ = select.select([master], [], [], 0.03)
+            if r:
+                try:
+                    jc_buf += os.read(master, 4096)
+                except OSError:
+                    break
+                if not sent_q and b"Choice" in jc_buf:
+                    safe_write(master, b"q\n")
+                    sent_q = True
+        jc_out, _ = p_jc.communicate(timeout=3.0)
+        os.close(master)
+        assert p_jc.returncode == 255 and json.loads(jc_out.decode()) == {
+            "cancelled": True, "indices": [], "selected": [], "items": [],
+        }, (p_jc.returncode, jc_out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -484,7 +541,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 20 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 22 CLI + PTY widget assertions passed")
     return 0
 
 

@@ -12,7 +12,7 @@
 | `sdlk mame --recent [--json]` | Show recently played arcade games in MRU order |
 | `sdlk mame-roms [--list [--json]\|--all]` | Browse or download official free non-commercial ROMs from `mamedev.org` |
 | `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `imgui`, `mouse_paint`, ...) |
-| `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--stdin`, `--filter`, `--default`, `--multi`, `--tab`, `--preview`, `--theme`; plain-TTY fallback outside Kitty) |
+| `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--tab`, `--preview`, `--theme`; plain-TTY fallback outside Kitty) |
 | `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card with sparkline, ETA, and timestamped activity log |
 | `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
 | `sdlk env [--json\|--fish]` | Print `SDL_*` / `DYLD_LIBRARY_PATH` exports (`eval "$(sdlk env)"`) |

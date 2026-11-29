@@ -3534,8 +3534,18 @@ _sdlk_completions() {
       ;;
     mame)
       local roms=""
-      roms="$(sdlk mame-roms --list 2>/dev/null | awk '/\[installed\]/{print $1}')"
-      COMPREPLY=( $(compgen -W "--hud $roms" -- "$cur") )
+      roms="$(sdlk mame --list 2>/dev/null | awk 'NR>1{print $1}')"
+      COMPREPLY=( $(compgen -W "--hud --last --list --recent --json $roms" -- "$cur") )
+      ;;
+    ask)
+      if [ "$prev" = "--theme" ]; then
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab" -- "$cur") )
+      fi
+      ;;
+    run)
+      COMPREPLY=( $(compgen -W "--hud --timeout" -- "$cur") )
       ;;
     config|cfg)
       if [ "$COMP_CWORD" -eq 2 ]; then
@@ -3555,7 +3565,7 @@ _sdlk_completions() {
       COMPREPLY=( $(compgen -W "--json --fish --posix" -- "$cur") )
       ;;
     bench|benchmark)
-      COMPREPLY=( $(compgen -W "--frames --quick --apply" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--frames --quick --apply --json" -- "$cur") )
       ;;
     completions)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
@@ -3596,6 +3606,15 @@ _sdlk() {
     demo|demos)
       _values 'demo' --list --json --hud fireworks mouse_paint imgui nuklear alpha_blit dirty dvd starfield solid key_probe tui_card
       ;;
+    mame)
+      _values 'mame' --hud --last --list --recent --json
+      ;;
+    ask)
+      _values 'ask' --multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab
+      ;;
+    run)
+      _values 'run' --hud --timeout
+      ;;
     config|cfg)
       if (( CURRENT == 3 )); then
         _values 'action' show get set unset path
@@ -3609,7 +3628,7 @@ _sdlk() {
       ;;
     doctor|check) _values 'opt' --json ;;
     env)          _values 'opt' --json --fish --posix ;;
-    bench)        _values 'opt' --frames --quick --apply ;;
+    bench)        _values 'opt' --frames --quick --apply --json ;;
     completions)  _values 'shell' bash zsh fish ;;
   esac
 }
@@ -3636,6 +3655,17 @@ complete -c sdlk -n "__fish_seen_subcommand_from demo" -a "fireworks mouse_paint
 complete -c sdlk -n "__fish_seen_subcommand_from config" -a "show get set unset path"
 complete -c sdlk -n "__fish_seen_subcommand_from completions" -a "bash zsh fish"
 complete -c sdlk -n "__fish_seen_subcommand_from doctor" -l json -d "Emit JSON diagnostics"
+complete -c sdlk -n "__fish_seen_subcommand_from bench" -l json -d "Emit JSON benchmark results"
+complete -c sdlk -n "__fish_seen_subcommand_from mame" -l last -d "Re-launch most recent game"
+complete -c sdlk -n "__fish_seen_subcommand_from mame" -l list -d "List installed playable ROMs"
+complete -c sdlk -n "__fish_seen_subcommand_from mame" -l recent -d "List recently played games"
+complete -c sdlk -n "__fish_seen_subcommand_from mame" -l json -d "Emit JSON ROM list"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l print -d "Print chosen label to stdout"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l json -d "Emit structured JSON selection"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l stdin -d "Read options from stdin"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l filter -d "Start with fuzzy filter open"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l default -d "Pre-focus index or label"
+complete -c sdlk -n "__fish_seen_subcommand_from run" -l timeout -d "Stop child after N seconds"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l json -d "Emit JSON env map"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l fish -d "Emit fish set -gx exports"
 EOF
