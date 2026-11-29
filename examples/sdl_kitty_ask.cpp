@@ -114,6 +114,7 @@ struct AskTab {
 
 struct AskConfig {
     bool multi = false;
+    bool confirm_mode = false;
     bool progress = false;
     bool indeterminate = false;
     bool wait_on_done = false;
@@ -1519,6 +1520,8 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
         const char *a = argv[i];
         if (std::strcmp(a, "--multi") == 0 || std::strcmp(a, "-m") == 0) {
             cfg->multi = true;
+        } else if (std::strcmp(a, "--confirm") == 0) {
+            cfg->confirm_mode = true;
         } else if (std::strcmp(a, "--progress") == 0) {
             cfg->progress = true;
         } else if (std::strcmp(a, "--indeterminate") == 0) {
@@ -2815,6 +2818,14 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     } else {
                         search_open = false;
                     }
+                } else if (!search_open && cfg.confirm_mode && !cfg.multi && key == SDLK_Y && nopt >= 1) {
+                    set_single_focus(0);
+                    confirmed = true;
+                    done = true;
+                } else if (!search_open && cfg.confirm_mode && !cfg.multi && key == SDLK_N && nopt >= 2) {
+                    set_single_focus(1);
+                    confirmed = true;
+                    done = true;
                 } else if (!search_open && cfg.multi && key == SDLK_SPACE) {
                     if (focus_vis_pos >= 0 && focus_vis_pos < (int)vis.size()) {
                         const int g = vis[(size_t)focus_vis_pos].global_idx;
@@ -2882,9 +2893,11 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float title_sz = font_size * 1.18f;
         const float badge_sz = font_size * 0.66f;
 
-        /* Right-aligned mode pill (selected count in multi mode, or pos/total for long lists) */
+        /* Right-aligned mode pill (selected count in multi mode, Confirm badge, or pos/total) */
         char mode_buf[40];
-        if (cfg.multi) {
+        if (cfg.confirm_mode) {
+            std::snprintf(mode_buf, sizeof(mode_buf), "Confirm");
+        } else if (cfg.multi) {
             if (nsel > 0) {
                 std::snprintf(mode_buf, sizeof(mode_buf), "%d selected", nsel);
             } else {
@@ -2898,15 +2911,16 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const ImVec2 msz = font->CalcTextSizeA(badge_sz, FLT_MAX, 0.0f, mode_buf);
         const float mode_w = msz.x + badge_sz * 1.16f;
         float right_x = ix1 - mode_w;
+        const bool pill_accent = (cfg.multi && nsel > 0) || cfg.confirm_mode;
         draw_pill_badge(dl, font, badge_sz,
                         ImVec2(right_x, y + (title_sz - badge_sz * 1.48f) * 0.5f),
                         mode_buf,
-                        (cfg.multi && nsel > 0) ? with_alpha(theme.accent, 0.20f) : theme.surface,
-                        (cfg.multi && nsel > 0) ? with_alpha(theme.accent, 0.55f) : theme.border,
-                        (cfg.multi && nsel > 0) ? theme.accent : theme.text_muted);
+                        pill_accent ? with_alpha(theme.accent, 0.20f) : theme.surface,
+                        pill_accent ? with_alpha(theme.accent, 0.55f) : theme.border,
+                        pill_accent ? theme.accent : theme.text_muted);
 
-        /* Subtle clickable search trigger pill on header right when search closed */
-        if (!search_open && iw > 500.0f) {
+        /* Subtle clickable search trigger pill on header right (only when list has >=5 items) */
+        if (!search_open && !cfg.confirm_mode && nopt > 4 && iw > 500.0f) {
             const char *s_lbl = "Filter  /";
             const ImVec2 ssz = font->CalcTextSizeA(badge_sz, FLT_MAX, 0.0f, s_lbl);
             const float sw = ssz.x + badge_sz * 1.95f;
@@ -3318,11 +3332,15 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     }
                 }
 
-                /* Right-aligned keycap badge (1..9) */
+                /* Right-aligned keycap badge (Y/N in confirm mode, or 1..9) */
                 float right_limit = rp.x + inner_w - 14.0f;
                 if (k < 9 && !search_open) {
                     char kbuf[4];
-                    std::snprintf(kbuf, sizeof(kbuf), "%zu", k + 1);
+                    if (cfg.confirm_mode && k < 2) {
+                        std::snprintf(kbuf, sizeof(kbuf), "%c", k == 0 ? 'Y' : 'N');
+                    } else {
+                        std::snprintf(kbuf, sizeof(kbuf), "%zu", k + 1);
+                    }
                     const float kh = kc_sz * 1.42f;
                     const float kw = std::max(kh, font->CalcTextSizeA(kc_sz, FLT_MAX, 0.0f, kbuf).x + kc_sz * 0.84f);
                     draw_keycap(ldl, font, kc_sz,
@@ -3620,16 +3638,21 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             lx += dsz.x + 14.0f;
         };
 
-        legend_item("Up/Dn", "Move");
-        if (cfg.multi) {
-            legend_item("Space", "Toggle");
-            legend_item("^A", "All");
-        }
-        if (use_tabs) {
-            legend_item("Tab", "Tabs");
-        }
-        if (!search_open) {
-            legend_item("/", "Filter");
+        if (cfg.confirm_mode) {
+            legend_item("Y", "Yes");
+            legend_item("N", "No");
+        } else {
+            legend_item("Up/Dn", "Move");
+            if (cfg.multi) {
+                legend_item("Space", "Toggle");
+                legend_item("^A", "All");
+            }
+            if (use_tabs) {
+                legend_item("Tab", "Tabs");
+            }
+            if (!search_open && nopt > 4) {
+                legend_item("/", "Filter");
+            }
         }
         legend_item("Enter", "Confirm");
         legend_item("Esc", (search_open && (!cfg.start_filter || !search_query.empty())) ? "Clear" : "Cancel");

@@ -2615,14 +2615,18 @@ EOF
 
   local rc=0
   if [ -z "${SDLK_NO_GUI_PROMPT:-}" ] && [ -x "${DEMOS_DIR}/sdl_kitty_ask" ] && has_controlling_tty && probe_kitty_graphics; then
-    local ask_args=(--default "$def_idx")
+    local ask_args=(--confirm --default "$def_idx")
     [ -n "$subtitle" ] && ask_args+=(--subtitle "$subtitle")
     [ -n "$theme" ]    && ask_args+=(--theme "$theme")
     [ -n "$font_sz" ]  && ask_args+=(--font-size "$font_sz")
     ask_args+=("$question" "$yes_lbl" "$no_lbl")
+    local def_fb="1024x340"
+    if [ -n "$subtitle" ] || [[ "$yes_lbl" == *"|"* ]] || [[ "$no_lbl" == *"|"* ]]; then
+      def_fb="1024x400"
+    fi
     SDL_KITTY_VIEWPORT_W="${SDL_KITTY_VIEWPORT_W:-64}" \
-    SDL_KITTY_VIEWPORT_H="${SDL_KITTY_VIEWPORT_H:-14}" \
-    SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-1024x480}" \
+    SDL_KITTY_VIEWPORT_H="${SDL_KITTY_VIEWPORT_H:-13}" \
+    SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${def_fb}}" \
       run_imgui_ask "${ask_args[@]}" || rc=$?
   else
     # Plain-TTY [Y/n] or [y/N] prompt on /dev/tty
