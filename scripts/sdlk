@@ -442,7 +442,7 @@ run_imgui_ask() {
     case "$a" in
       --multi|-m) multi=1 ;;
       --preview) has_preview=1 ;;
-      --out|-o|--font-size|--theme|--subtitle|--default) skip_next=1 ;;
+      --out|-o|--font-size|--theme|--subtitle|--default|--limit|--selected) skip_next=1 ;;
       --tab)
         has_tabs=1
         [ "$cur_tab_n" -gt "$max_tab_n" ] && max_tab_n="$cur_tab_n"
@@ -2342,7 +2342,7 @@ cmd_ask() {
   fi
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk ask [--multi|-m] [--print|-p|--json] [--stdin] [--filter] [--default IDX|LABEL]
+Usage: sdlk ask [--multi|-m] [--limit N] [--selected A,B] [--print|-p|--json] [--stdin] [--filter] [--default IDX|LABEL]
                 [--out FILE] [--subtitle TEXT] [--preview] [--theme NAME]
                 "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
        printf 'Alpha\nBeta\nGamma\n' | sdlk ask --print --filter "Pick one"
@@ -2354,6 +2354,8 @@ Render a Retina pixel-GUI picker card (optionally tabbed, fuzzy-searchable, with
   --stdin          Read options one per line from stdin (auto-enabled when piped with <2 opts)
   --filter         Open with fuzzy search bar active immediately (fzf-style)
   --default VAL    Pre-focus an option by 0-based index or exact label
+  --limit N        In --multi mode, cap selection to at most N items (shows "X / N selected")
+  --selected LIST  In --multi mode, pre-select comma-separated labels or 0-based indices
   With --out FILE: writes selected 0-based indices (one per line) to FILE; exit 0 (OK) or 255 (cancel).
   Without --out:   single-select exit 0..n-1 (max 16); --multi exit bitmask 0..127 (max 7); cancel 255.
   Outside Kitty terminals, --print/--json fall back cleanly to a plain /dev/tty numbered prompt.
@@ -2380,7 +2382,7 @@ EOF
         pass_args+=("$a")
         skip_next=1
         ;;
-      --font-size|--theme|--subtitle|--tab|--default)
+      --font-size|--theme|--subtitle|--tab|--default|--limit|--selected)
         pass_args+=("$a")
         skip_next=1
         ;;
@@ -3972,7 +3974,7 @@ _sdlk_completions() {
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       else
-        COMPREPLY=( $(compgen -W "--multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --tab" -- "$cur") )
       fi
       ;;
     confirm)
@@ -4058,7 +4060,7 @@ _sdlk() {
       _values 'mame' --hud --last --list --recent --json
       ;;
     ask)
-      _values 'ask' --multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab
+      _values 'ask' --multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --tab
       ;;
     confirm)
       _values 'confirm' --default --yes-label --no-label --subtitle --theme --font-size --json
@@ -4120,6 +4122,8 @@ complete -c sdlk -n "__fish_seen_subcommand_from ask" -l json -d "Emit structure
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l stdin -d "Read options from stdin"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l filter -d "Start with fuzzy filter open"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l default -d "Pre-focus index or label"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l limit -d "Max selections in --multi mode"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l selected -d "Comma-separated pre-selected labels/indices"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l default -a "yes no" -d "Pre-selected answer"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l yes-label -d "Custom Yes label"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l no-label -d "Custom No label"

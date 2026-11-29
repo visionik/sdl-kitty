@@ -120,9 +120,11 @@ struct AskConfig {
     bool wait_on_done = false;
     bool force_preview = false;
     bool start_filter = false;
+    int multi_limit = 0; /* 0 = unlimited */
     int auto_close_ms = 0;
     float font_size = 0.0f; /* 0 = auto from framebuffer */
     std::string default_sel;
+    std::vector<std::string> preselected;
     std::string theme;
     std::string out_path;
     std::string feed_path;
@@ -1538,6 +1540,30 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
                 return false;
             }
             cfg->default_sel = argv[++i];
+        } else if (std::strcmp(a, "--limit") == 0) {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "--limit requires a positive count\n");
+                return false;
+            }
+            cfg->multi_limit = std::max(0, std::atoi(argv[++i]));
+        } else if (std::strcmp(a, "--selected") == 0) {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "--selected requires comma-separated labels or indices\n");
+                return false;
+            }
+            std::string raw = argv[++i];
+            size_t pos = 0;
+            while (pos <= raw.size()) {
+                const size_t comma = raw.find(',', pos);
+                std::string tok = (comma == std::string::npos) ? raw.substr(pos) : raw.substr(pos, comma - pos);
+                while (!tok.empty() && tok.front() == ' ') tok.erase(0, 1);
+                while (!tok.empty() && tok.back() == ' ') tok.pop_back();
+                if (!tok.empty()) {
+                    cfg->preselected.push_back(tok);
+                }
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
         } else if (std::strcmp(a, "--subtitle") == 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "--subtitle requires text\n");
@@ -2557,7 +2583,52 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
     }
     if (!cfg.multi && nopt > 0) {
         selected[(size_t)focus_global] = true;
+    } else if (cfg.multi && !cfg.preselected.empty() && nopt > 0) {
+        int pre_cnt = 0;
+        int first_pre = -1;
+        for (size_t pi = 0; pi < cfg.preselected.size(); ++pi) {
+            if (cfg.multi_limit > 0 && pre_cnt >= cfg.multi_limit) break;
+            const std::string &tok = cfg.preselected[pi];
+            int want_idx = -1;
+            char *endp = nullptr;
+            const long parsed = std::strtol(tok.c_str(), &endp, 10);
+            if (endp && *endp == '\0' && parsed >= 0 && parsed < nopt) {
+                want_idx = (int)parsed;
+            } else {
+                for (int i = 0; i < nopt; ++i) {
+                    if (cfg.options[(size_t)i].label == tok) {
+                        want_idx = i;
+                        break;
+                    }
+                }
+            }
+            if (want_idx >= 0 && !selected[(size_t)want_idx]) {
+                selected[(size_t)want_idx] = true;
+                ++pre_cnt;
+                if (first_pre < 0) first_pre = want_idx;
+            }
+        }
+        if (first_pre >= 0 && cfg.default_sel.empty()) {
+            focus_global = first_pre;
+            ensure_focus_visible = true;
+        }
     }
+
+    auto count_selected = [&]() -> int {
+        int c = 0;
+        for (int i = 0; i < nopt; ++i) {
+            if (selected[(size_t)i]) ++c;
+        }
+        return c;
+    };
+    auto try_toggle_multi = [&](int g) {
+        if (g < 0 || g >= nopt) return;
+        if (selected[(size_t)g]) {
+            selected[(size_t)g] = false;
+        } else if (cfg.multi_limit <= 0 || count_selected() < cfg.multi_limit) {
+            selected[(size_t)g] = true;
+        }
+    };
 
     bool search_open = cfg.start_filter;
     bool swallow_next_slash = false;
@@ -2726,8 +2797,21 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                             break;
                         }
                     }
-                    for (size_t i = 0; i < vis.size(); ++i) {
-                        selected[(size_t)vis[i].global_idx] = !all_vis_sel;
+                    int cur_sel = count_selected();
+                    const bool at_limit = (cfg.multi_limit > 0 && cur_sel >= cfg.multi_limit);
+                    if (all_vis_sel || at_limit) {
+                        for (size_t i = 0; i < vis.size(); ++i) {
+                            selected[(size_t)vis[i].global_idx] = false;
+                        }
+                    } else {
+                        for (size_t i = 0; i < vis.size(); ++i) {
+                            const int g = vis[i].global_idx;
+                            if (!selected[(size_t)g]) {
+                                if (cfg.multi_limit > 0 && cur_sel >= cfg.multi_limit) break;
+                                selected[(size_t)g] = true;
+                                ++cur_sel;
+                            }
+                        }
                     }
                 } else if (cfg.multi && key == SDLK_D && (mod & SDL_KMOD_CTRL)) {
                     std::fill(selected.begin(), selected.end(), false);
@@ -2828,8 +2912,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     done = true;
                 } else if (!search_open && cfg.multi && key == SDLK_SPACE) {
                     if (focus_vis_pos >= 0 && focus_vis_pos < (int)vis.size()) {
-                        const int g = vis[(size_t)focus_vis_pos].global_idx;
-                        selected[(size_t)g] = !selected[(size_t)g];
+                        try_toggle_multi(vis[(size_t)focus_vis_pos].global_idx);
                     }
                 } else if (!search_open && key >= SDLK_1 && key <= SDLK_9) {
                     const int k = (int)(key - SDLK_1);
@@ -2838,7 +2921,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                         focus_vis_pos = k;
                         if (cfg.multi) {
                             focus_global = g;
-                            selected[(size_t)g] = !selected[(size_t)g];
+                            try_toggle_multi(g);
                         } else {
                             set_single_focus(g);
                         }
@@ -2898,7 +2981,9 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         if (cfg.confirm_mode) {
             std::snprintf(mode_buf, sizeof(mode_buf), "Confirm");
         } else if (cfg.multi) {
-            if (nsel > 0) {
+            if (cfg.multi_limit > 0) {
+                std::snprintf(mode_buf, sizeof(mode_buf), "%d / %d selected", nsel, cfg.multi_limit);
+            } else if (nsel > 0) {
                 std::snprintf(mode_buf, sizeof(mode_buf), "%d selected", nsel);
             } else {
                 std::snprintf(mode_buf, sizeof(mode_buf), "Multi-select");
@@ -2911,13 +2996,15 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const ImVec2 msz = font->CalcTextSizeA(badge_sz, FLT_MAX, 0.0f, mode_buf);
         const float mode_w = msz.x + badge_sz * 1.16f;
         float right_x = ix1 - mode_w;
+        const bool at_cap = cfg.multi && cfg.multi_limit > 0 && nsel >= cfg.multi_limit;
         const bool pill_accent = (cfg.multi && nsel > 0) || cfg.confirm_mode;
+        const ImVec4 pill_col = at_cap ? theme.ok : theme.accent;
         draw_pill_badge(dl, font, badge_sz,
                         ImVec2(right_x, y + (title_sz - badge_sz * 1.48f) * 0.5f),
                         mode_buf,
-                        pill_accent ? with_alpha(theme.accent, 0.20f) : theme.surface,
-                        pill_accent ? with_alpha(theme.accent, 0.55f) : theme.border,
-                        pill_accent ? theme.accent : theme.text_muted);
+                        pill_accent ? with_alpha(pill_col, 0.18f) : theme.surface,
+                        pill_accent ? with_alpha(pill_col, 0.55f) : theme.border,
+                        pill_accent ? pill_col : theme.text_muted);
 
         /* Subtle clickable search trigger pill on header right (only when list has >=5 items) */
         if (!search_open && !cfg.confirm_mode && nopt > 4 && iw > 500.0f) {
@@ -3094,7 +3181,14 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 const ImVec2 csz = font->CalcTextSizeA(bsz, FLT_MAX, 0.0f, "Clear");
                 const float clear_w = csz.x + bsz * 1.3f;
                 if (mini_pill(ix1 - clear_w - 6.0f, "Select all", "##btn_all_tab")) {
-                    for (int g : cfg.tabs[(size_t)active_tab].indices) selected[(size_t)g] = true;
+                    int cur_sel = count_selected();
+                    for (int g : cfg.tabs[(size_t)active_tab].indices) {
+                        if (!selected[(size_t)g]) {
+                            if (cfg.multi_limit > 0 && cur_sel >= cfg.multi_limit) break;
+                            selected[(size_t)g] = true;
+                            ++cur_sel;
+                        }
+                    }
                 }
             }
 
@@ -3232,7 +3326,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 if (clicked) {
                     focus_global = g;
                     if (cfg.multi) {
-                        selected[(size_t)g] = !selected[(size_t)g];
+                        try_toggle_multi(g);
                     } else {
                         set_single_focus(g);
                     }
