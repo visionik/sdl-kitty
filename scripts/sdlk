@@ -167,6 +167,7 @@ DATA_DIR="${SDLK_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sdl-kitty}"
 ROMS_DIR="${SDLK_ROMS_DIR:-${DATA_DIR}/roms}"
 MAME_CFG_DIR="${SDLK_MAME_CFG_DIR:-${DATA_DIR}/mame-cfg}"
 MAME_SNAP_DIR="${SDLK_MAME_SNAP_DIR:-${DATA_DIR}/snap}"
+RECENT_ROMS_FILE="${SDLK_RECENT_ROMS_FILE:-${DATA_DIR}/recent-roms}"
 
 # ---------------------------------------------------------------------------
 # Color / formatting helpers (no ANSI when piped)
@@ -1580,16 +1581,63 @@ ensure_mame_cfg() {
 EOF
 }
 
+record_recent_rom() {
+  local rom="$1"
+  [ -n "$rom" ] || return 0
+  case "$rom" in
+    -*|*/*|*\\*) return 0 ;;
+  esac
+  mkdir -p "$(dirname "$RECENT_ROMS_FILE")" 2>/dev/null || return 0
+  local tmp="${RECENT_ROMS_FILE}.tmp.$$"
+  {
+    printf '%s\n' "$rom"
+    if [ -r "$RECENT_ROMS_FILE" ]; then
+      local line count=1
+      while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        [ "$line" = "$rom" ] && continue
+        printf '%s\n' "$line"
+        count=$((count + 1))
+        if [ "$count" -ge 6 ]; then
+          break
+        fi
+      done < "$RECENT_ROMS_FILE"
+    fi
+    true
+  } > "$tmp" 2>/dev/null && mv "$tmp" "$RECENT_ROMS_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+}
+
+last_recent_rom() {
+  [ -r "$RECENT_ROMS_FILE" ] || return 1
+  local line=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$line" ]; then
+      printf '%s' "$line"
+      return 0
+    fi
+  done < "$RECENT_ROMS_FILE"
+  return 1
+}
+
 cmd_mame() {
-  # Strip --hud / --hud=SPEC from args before forwarding to mame
-  local clean_args=() _a
+  # Strip --hud / --hud=SPEC / --last from args before forwarding to mame
+  local clean_args=() use_last=0 _a
   for _a in "$@"; do
     case "$_a" in
-      --hud)    export SDL_KITTY_HUD="1" ;;
-      --hud=*)  export SDL_KITTY_HUD="${_a#--hud=}" ;;
-      *)        clean_args+=("$_a") ;;
+      --hud)      export SDL_KITTY_HUD="1" ;;
+      --hud=*)    export SDL_KITTY_HUD="${_a#--hud=}" ;;
+      --last|-)   use_last=1 ;;
+      *)          clean_args+=("$_a") ;;
     esac
   done
+  if [ "$use_last" -eq 1 ]; then
+    local last_rom=""
+    if ! last_rom="$(last_recent_rom)"; then
+      err "No recently played MAME game recorded yet (play a game first, e.g. 'sdlk mame robby')."
+      return 1
+    fi
+    clean_args=("$last_rom" ${clean_args[@]+"${clean_args[@]}"})
+  fi
   set -- ${clean_args[@]+"${clean_args[@]}"}
 
   local mame_bin="${SDLK_MAME_BIN:-}"
@@ -1676,6 +1724,26 @@ cmd_mame() {
   if [ -z "${SDLK_QUIET:-}" ] && [ -z "$mame_overlay" ] && is_interactive_tty; then
     mame_overlay="pos=bottom;delay=0.3s;duration=30s;fade=0.6s;toggle=F1;text=5=Coin · 1=Start · Arrows=Move · Z/X=Fire\nTab=Menu · F1=Help · F10=PNG · F12=HUD · Esc=Quit"
   fi
+
+  # Record first positional ROM name in MRU recent-roms history
+  local _skip_opt=0 _mgame="" _arg
+  for _arg in "$@"; do
+    if [ "$_skip_opt" -eq 1 ]; then
+      _skip_opt=0
+      continue
+    fi
+    case "$_arg" in
+      -video|-rompath|-cfg_directory|-snapshot_directory|-inipath|-window|-nowindow|-sound|-samplerate)
+        case "$_arg" in
+          -window|-nowindow) ;;
+          *) _skip_opt=1 ;;
+        esac
+        ;;
+      -*) ;;
+      *)  _mgame="$_arg"; break ;;
+    esac
+  done
+  [ -n "$_mgame" ] && record_recent_rom "$_mgame"
 
   export_sdl_env
   local err_log="${SDLK_MAME_ERR:-/tmp/sdlk-mame.err}"
@@ -2888,14 +2956,29 @@ cmd_launcher() {
   while true; do
     local ask_args=() actions=() r title meta snap pv rom_count=0
 
-    # Tab 1: MAME (installed ROMs — snapped games first, then classic/catalog, then rest; zero subshells)
+    # Tab 1: MAME (recently played first, then snapped, then classic/catalog, then rest; zero subshells)
     ask_args+=(--tab "MAME")
+    local recent_ids=() recent_set="|"
+    if [ -r "$RECENT_ROMS_FILE" ]; then
+      local rr
+      while IFS= read -r rr || [ -n "$rr" ]; do
+        [ -n "$rr" ] || continue
+        recent_ids+=("$rr")
+        recent_set="${recent_set}${rr}|"
+      done < "$RECENT_ROMS_FILE"
+    fi
+    local installed_set="|"
     local snapped_args=() snapped_acts=() known_args=() known_acts=() plain_args=() plain_acts=()
     _rom_init_index
     _rom_init_snap_dirs
     local max_mame_rows=460
     while IFS= read -r r; do
       [ -n "$r" ] || continue
+      installed_set="${installed_set}${r}|"
+      rom_count=$((rom_count + 1))
+      case "$recent_set" in
+        *"|${r}|"*) continue ;;
+      esac
       rom_lookup_vars "$r"
       rom_lookup_snap "$r" || true
       if [ -n "$_ROM_SNAP" ]; then
@@ -2915,9 +2998,24 @@ cmd_launcher() {
             ;;
         esac
       fi
-      rom_count=$((rom_count + 1))
     done < <(installed_roms)
     local added_mame=0 k
+    for r in ${recent_ids[@]+"${recent_ids[@]}"}; do
+      case "$installed_set" in
+        *"|${r}|"*)
+          [ "$added_mame" -ge "$max_mame_rows" ] && break
+          rom_lookup_vars "$r"
+          rom_lookup_snap "$r" || true
+          if [ -n "$_ROM_SNAP" ]; then
+            ask_args+=("${_ROM_TITLE}|Recent - ${_ROM_META}|${_ROM_SNAP}")
+          else
+            ask_args+=("${_ROM_TITLE}|Recent - ${_ROM_META}")
+          fi
+          actions+=("mame:${r}")
+          added_mame=$((added_mame + 1))
+          ;;
+      esac
+    done
     for k in ${snapped_args[@]+"${!snapped_args[@]}"}; do
       [ "$added_mame" -ge "$max_mame_rows" ] && break
       ask_args+=("${snapped_args[$k]}")
