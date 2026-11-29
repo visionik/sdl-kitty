@@ -507,10 +507,88 @@ query_term_retina() {
   fi
 }
 
+# Compute a vertically-centered 1:1 physical Retina strip viewport that fits
+# cleanly inside both the pane and Rex's 10 MB decoded RGBA cap (2.35M px).
+# Usage: compute_retina_strip <want_rows>
+# Sets: STRIP_VP, STRIP_FB, STRIP_PLACE, STRIP_CELL_H
+compute_retina_strip() {
+  local want_rows="$1"
+  STRIP_VP=""; STRIP_FB=""; STRIP_PLACE="$RETINA_PLACE_CELLS"; STRIP_CELL_H="$RETINA_EFF_CELL_H"; STRIP_FB_MAX="$RETINA_FB_MAX"
+
+  [ "${SDLK_FULLSCREEN:-0}" = "1" ] && return 0
+  [ -n "${SDL_KITTY_VIEWPORT:-}" ] && return 0
+  [ -n "${SDL_KITTY_FB_FIXED:-}" ] && return 0
+  if [ "$RETINA_PX_W" -lt 320 ] || [ "$RETINA_PX_H" -lt 200 ]; then
+    return 0
+  fi
+
+  local cols="$RETINA_COLS" rows="$RETINA_ROWS"
+  local cw="$RETINA_CELL_W" ch="$RETINA_CELL_H"
+
+  local vp_cols="$cols"
+  local fb_w=$(( vp_cols * cw ))
+  [ "$fb_w" -gt "$RETINA_PX_W" ] && fb_w="$RETINA_PX_W"
+
+  local is_rex=0
+  if [ "${TERM_PROGRAM:-}" = "rex" ] || [ -n "${REX_SESSION:-}" ]; then
+    is_rex=1
+  fi
+  local max_rows=$(( rows - 2 ))
+  [ "$max_rows" -lt 6 ] && max_rows="$rows"
+  if [ "$is_rex" -eq 1 ]; then
+    local cap_rows=$(( 2350000 / (fb_w * ch) ))
+    if [ "$cap_rows" -lt 14 ] && [ "$cols" -gt 50 ]; then
+      local target_h=$(( 16 * ch ))
+      [ "$target_h" -gt "$RETINA_PX_H" ] && target_h="$RETINA_PX_H"
+      local cap_cols=$(( 2350000 / (target_h * cw) ))
+      [ "$cap_cols" -lt 48 ] && cap_cols=48
+      [ "$cap_cols" -lt "$vp_cols" ] && vp_cols="$cap_cols"
+      fb_w=$(( vp_cols * cw ))
+      cap_rows=$(( 2350000 / (fb_w * ch) ))
+    fi
+    [ "$cap_rows" -lt 6 ] && cap_rows=6
+    [ "$max_rows" -gt "$cap_rows" ] && max_rows="$cap_rows"
+  fi
+
+  local vp_rows="$want_rows"
+  [ "$vp_rows" -gt "$max_rows" ] && vp_rows="$max_rows"
+  [ "$vp_rows" -lt 6 ] && vp_rows=6
+  [ "$vp_rows" -gt "$rows" ] && vp_rows="$rows"
+
+  local fb_h=$(( vp_rows * ch ))
+  local start_col=$(( (cols - vp_cols) / 2 + 1 ))
+  local start_row=$(( (rows - vp_rows) / 2 + 1 ))
+  [ "$start_col" -lt 1 ] && start_col=1
+  [ "$start_row" -lt 1 ] && start_row=1
+
+  STRIP_VP="${start_col},${start_row},${vp_cols},${vp_rows}"
+  STRIP_FB="${fb_w}x${fb_h}"
+  STRIP_PLACE="0"
+  STRIP_CELL_H="$ch"
+  STRIP_FB_MAX="0"
+}
+
 run_imgui_ask() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
   query_term_retina
+  # Estimate compact 1:1 Retina strip height from option count (more items -> taller strip)
+  local opt_cnt=0 has_prev=0 skip_n=0 a
+  for a in "$@"; do
+    if [ "$skip_n" -eq 1 ]; then skip_n=0; continue; fi
+    case "$a" in
+      --preview) has_prev=1 ;;
+      --out|-o|--font-size|--theme|--style|--ui-style|--subtitle|--placeholder|--tab|--default|--limit|--selected) skip_n=1 ;;
+      -*) ;;
+      *) opt_cnt=$((opt_cnt + 1)) ;;
+    esac
+  done
+  local want_r=$(( 8 + opt_cnt * 2 ))
+  [ "$has_prev" -eq 1 ] && [ "$want_r" -lt 24 ] && want_r=24
+  [ "$want_r" -lt 16 ] && want_r=16
+  [ "$want_r" -gt 28 ] && want_r=28
+  compute_retina_strip "$want_r"
+
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
   printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
@@ -520,9 +598,11 @@ run_imgui_ask() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
-  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
-  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
+  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-$STRIP_VP}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-$STRIP_FB}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -530,13 +610,14 @@ run_imgui_ask() {
   return "$rc"
 }
 
-# Full-size Retina panel runner (for --file-browser, --table, --write, --pager)
+# Full-width 1:1 Retina panel runner (for --file-browser, --table, --write, --pager)
 run_imgui_panel() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
   local mode_hint="$1"
   shift
   query_term_retina
+  compute_retina_strip 30
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
@@ -547,9 +628,11 @@ run_imgui_panel() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
-  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
-  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
+  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-$STRIP_VP}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-$STRIP_FB}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -674,6 +757,7 @@ run_imgui_progress() {
   fi
 
   query_term_retina
+  compute_retina_strip 22
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
   printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
@@ -683,9 +767,11 @@ run_imgui_progress() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
-  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
-  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
+  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-$STRIP_VP}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-$STRIP_FB}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" --progress ${extra_args[@]+"${extra_args[@]}"} "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -737,6 +823,9 @@ run_imgui_card() {
   local mode_hint="$1"
   shift
   query_term_retina
+  local want_r=14
+  [ "$mode_hint" = "slider" ] && want_r=15
+  compute_retina_strip "$want_r"
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
@@ -747,9 +836,11 @@ run_imgui_card() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
-  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
-  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
+  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-$STRIP_VP}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-$STRIP_FB}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
