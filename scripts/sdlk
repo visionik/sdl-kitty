@@ -2081,13 +2081,52 @@ EOF
 # ---------------------------------------------------------------------------
 # sdlk ask — expose ImGui card as a reusable CLI widget
 # ---------------------------------------------------------------------------
+_ask_emit_json() {
+  local cancelled="$1"
+  shift
+  # Remaining args: 0-based selected indices; reads option strings from _ASK_OPT_LIST array
+  printf '{"cancelled":%s,"indices":[' "$cancelled"
+  local first=1 idx raw lbl rest sub
+  for idx in "$@"; do
+    [ "$first" -eq 0 ] && printf ','
+    first=0
+    printf '%s' "$idx"
+  done
+  printf '],"selected":['
+  first=1
+  for idx in "$@"; do
+    raw="${_ASK_OPT_LIST[$idx]}"
+    lbl="${raw%%|*}"
+    [ "$first" -eq 0 ] && printf ','
+    first=0
+    json_str "$lbl"
+  done
+  printf '],"items":['
+  first=1
+  for idx in "$@"; do
+    raw="${_ASK_OPT_LIST[$idx]}"
+    lbl="${raw%%|*}"
+    sub=""
+    if [ "$lbl" != "$raw" ]; then
+      rest="${raw#*|}"
+      sub="${rest%%|*}"
+    fi
+    [ "$first" -eq 0 ] && printf ','
+    first=0
+    printf '{"index":%s,"label":' "$idx"; json_str "$lbl"
+    printf ',"subtitle":'; json_str "$sub"
+    printf '}'
+  done
+  printf ']}\n'
+}
+
 cmd_ask() {
   if [ $# -eq 0 ] && [ -t 0 ]; then
     set -- --help
   fi
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk ask [--multi|-m] [--print|-p] [--stdin] [--filter] [--default IDX|LABEL]
+Usage: sdlk ask [--multi|-m] [--print|-p|--json] [--stdin] [--filter] [--default IDX|LABEL]
                 [--out FILE] [--subtitle TEXT] [--preview] [--theme NAME]
                 "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
        printf 'Alpha\nBeta\nGamma\n' | sdlk ask --print --filter "Pick one"
@@ -2095,22 +2134,19 @@ Usage: sdlk ask [--multi|-m] [--print|-p] [--stdin] [--filter] [--default IDX|LA
 Render a Retina pixel-GUI picker card (optionally tabbed, fuzzy-searchable, with live image previews) inside your terminal.
   Rich options:    "Label|Subtitle" or "Label|Subtitle|/path/to/preview.png"
   --print, -p      Print chosen option label(s) to stdout (great inside VAL="$(...)")
+  --json           Print structured JSON result {"cancelled", "indices", "selected", "items"}
   --stdin          Read options one per line from stdin (auto-enabled when piped with <2 opts)
   --filter         Open with fuzzy search bar active immediately (fzf-style)
   --default VAL    Pre-focus an option by 0-based index or exact label
   With --out FILE: writes selected 0-based indices (one per line) to FILE; exit 0 (OK) or 255 (cancel).
   Without --out:   single-select exit 0..n-1 (max 16); --multi exit bitmask 0..127 (max 7); cancel 255.
-  Outside Kitty terminals, --print falls back cleanly to a plain /dev/tty numbered prompt.
+  Outside Kitty terminals, --print/--json fall back cleanly to a plain /dev/tty numbered prompt.
 EOF
     return 0
   fi
-  if [ ! -x "${DEMOS_DIR}/sdl_kitty_ask" ]; then
-    err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
-    return 2
-  fi
 
-  local print_out=0 read_stdin=0 has_out=0 multi_mode=0
-  local pass_args=() opt_list=() question_txt=""
+  local print_out=0 json_out=0 read_stdin=0 has_out=0 multi_mode=0
+  local pass_args=() _ASK_OPT_LIST=() question_txt=""
   local skip_next=0 have_q=0 a
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then
@@ -2120,6 +2156,7 @@ EOF
     fi
     case "$a" in
       --print|-p) print_out=1 ;;
+      --json)     json_out=1; print_out=1 ;;
       --stdin)    read_stdin=1 ;;
       --multi|-m) multi_mode=1; pass_args+=("$a") ;;
       --out|-o)
@@ -2140,13 +2177,13 @@ EOF
           have_q=1
           question_txt="$a"
         else
-          opt_list+=("$a")
+          _ASK_OPT_LIST+=("$a")
         fi
         ;;
     esac
   done
 
-  if [ "$read_stdin" -eq 0 ] && [ ! -t 0 ] && [ "${#opt_list[@]}" -lt 2 ]; then
+  if [ "$read_stdin" -eq 0 ] && [ ! -t 0 ] && [ "${#_ASK_OPT_LIST[@]}" -lt 2 ]; then
     read_stdin=1
   fi
   if [ "$read_stdin" -eq 1 ]; then
@@ -2159,27 +2196,29 @@ EOF
     while IFS= read -r line || [ -n "$line" ]; do
       [ -n "$line" ] || continue
       pass_args+=("$line")
-      opt_list+=("$line")
+      _ASK_OPT_LIST+=("$line")
       count=$((count + 1))
       [ "$count" -ge 512 ] && break
     done
-    if [ "${#opt_list[@]}" -lt 2 ]; then
-      err "sdlk ask requires at least 2 options (got ${#opt_list[@]} from stdin)"
+    if [ "${#_ASK_OPT_LIST[@]}" -lt 2 ]; then
+      err "sdlk ask requires at least 2 options (got ${#_ASK_OPT_LIST[@]} from stdin)"
       return 2
     fi
   fi
 
-  # Plain-TTY fallback for `sdlk ask --print` when Kitty graphics are unavailable
+  # Plain-TTY fallback for `sdlk ask --print` / `--json` when Kitty graphics are unavailable
   if [ "$print_out" -eq 1 ] && [ "$has_out" -eq 0 ]; then
     if [ -n "${SDLK_NO_GUI_PROMPT:-}" ] || [ ! -x "${DEMOS_DIR}/sdl_kitty_ask" ] || ! has_controlling_tty || ! probe_kitty_graphics; then
       if ! has_controlling_tty; then
+        [ "$json_out" -eq 1 ] && _ask_emit_json "true"
         err "sdlk ask requires an interactive terminal (/dev/tty)"
         return 255
       fi
       local labels=() o
-      for o in "${opt_list[@]}"; do
+      for o in "${_ASK_OPT_LIST[@]}"; do
         labels+=("${o%%|*}")
       done
+      local chosen_idxs=()
       if [ "$multi_mode" -eq 1 ]; then
         printf '\n%s%s%s\n' "$C_BOLD" "${question_txt:-Choose}" "$C_RESET" >/dev/tty
         local i=1
@@ -2188,52 +2227,86 @@ EOF
           i=$((i + 1))
         done
         printf 'Enter numbers separated by spaces (q to cancel): ' >/dev/tty
-        local ans="" tok any=0
-        IFS= read -r ans </dev/tty || return 255
-        case "$ans" in q|Q|cancel) return 255 ;; esac
+        local ans="" tok
+        if ! IFS= read -r ans </dev/tty; then
+          [ "$json_out" -eq 1 ] && _ask_emit_json "true"
+          return 255
+        fi
+        case "$ans" in
+          q|Q|cancel)
+            [ "$json_out" -eq 1 ] && _ask_emit_json "true"
+            return 255
+            ;;
+        esac
         for tok in $ans; do
           case "$tok" in
             *[!0-9]*) ;;
             *)
               if [ "$tok" -ge 1 ] && [ "$tok" -le "${#labels[@]}" ]; then
-                printf '%s\n' "${labels[$((tok - 1))]}"
-                any=1
+                chosen_idxs+=("$((tok - 1))")
               fi
               ;;
           esac
         done
-        [ "$any" -eq 1 ] && return 0 || return 255
       else
         local saved_nogui="${SDLK_NO_GUI_PROMPT:-}"
         SDLK_NO_GUI_PROMPT=1
         ui_choose "${question_txt:-Choose}" "${labels[@]}"
         SDLK_NO_GUI_PROMPT="$saved_nogui"
         if [ "$UI_RESULT" -ge 0 ] && [ "$UI_RESULT" -lt "${#labels[@]}" ]; then
-          printf '%s\n' "${labels[$UI_RESULT]}"
-          return 0
+          chosen_idxs+=("$UI_RESULT")
         fi
-        return 255
       fi
+      if [ "${#chosen_idxs[@]}" -gt 0 ]; then
+        if [ "$json_out" -eq 1 ]; then
+          _ask_emit_json "false" "${chosen_idxs[@]}"
+        else
+          local ci
+          for ci in "${chosen_idxs[@]}"; do
+            printf '%s\n' "${labels[$ci]}"
+          done
+        fi
+        return 0
+      fi
+      [ "$json_out" -eq 1 ] && _ask_emit_json "true"
+      return 255
     fi
 
     local out_file
     out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-ask)"
     local rc=0
     run_imgui_ask --out "$out_file" ${pass_args[@]+"${pass_args[@]}"} || rc=$?
+    local chosen_idxs=()
     if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
-      local idx raw_opt
+      local idx
       while IFS= read -r idx; do
         [ -n "$idx" ] || continue
-        if [ "$idx" -ge 0 ] && [ "$idx" -lt "${#opt_list[@]}" ]; then
-          raw_opt="${opt_list[$idx]}"
-          printf '%s\n' "${raw_opt%%|*}"
+        if [ "$idx" -ge 0 ] && [ "$idx" -lt "${#_ASK_OPT_LIST[@]}" ]; then
+          chosen_idxs+=("$idx")
         fi
       done < "$out_file"
     fi
     rm -f "$out_file"
+    if [ "$json_out" -eq 1 ]; then
+      if [ "$rc" -eq 0 ]; then
+        _ask_emit_json "false" ${chosen_idxs[@]+"${chosen_idxs[@]}"}
+      else
+        _ask_emit_json "true"
+      fi
+    elif [ "$rc" -eq 0 ]; then
+      local ci raw_opt
+      for ci in ${chosen_idxs[@]+"${chosen_idxs[@]}"}; do
+        raw_opt="${_ASK_OPT_LIST[$ci]}"
+        printf '%s\n' "${raw_opt%%|*}"
+      done
+    fi
     return "$rc"
   fi
 
+  if [ ! -x "${DEMOS_DIR}/sdl_kitty_ask" ]; then
+    err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+    return 2
+  fi
   run_imgui_ask ${pass_args[@]+"${pass_args[@]}"}
 }
 
