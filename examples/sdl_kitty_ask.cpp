@@ -1724,6 +1724,10 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     std::deque<ParsedLog> logs;
     Uint64 total_log_events = 0;
     bool scroll_bottom = false;
+    bool auto_follow = true;
+    int log_scroll_delta_rows = 0;
+    int log_scroll_jump = 0;
+    bool log_has_overflow = false;
     bool finished = false;
     bool had_error = false;
     Uint64 start_ms = SDL_GetTicks();
@@ -1908,12 +1912,32 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                 } else if (ev.key.key == SDLK_ESCAPE) {
                     cancelled = !finished;
                     running = false;
+                } else if (ev.key.key == SDLK_UP || ev.key.key == SDLK_K) {
+                    log_scroll_delta_rows -= 2;
+                    auto_follow = false;
+                } else if (ev.key.key == SDLK_DOWN || ev.key.key == SDLK_J) {
+                    log_scroll_delta_rows += 2;
+                } else if (ev.key.key == SDLK_PAGEUP) {
+                    log_scroll_delta_rows -= 8;
+                    auto_follow = false;
+                } else if (ev.key.key == SDLK_PAGEDOWN) {
+                    log_scroll_delta_rows += 8;
+                } else if (ev.key.key == SDLK_HOME ||
+                           (ev.key.key == SDLK_G && !(ev.key.mod & SDL_KMOD_SHIFT))) {
+                    log_scroll_jump = -1;
+                    auto_follow = false;
+                } else if (ev.key.key == SDLK_END ||
+                           (ev.key.key == SDLK_G && (ev.key.mod & SDL_KMOD_SHIFT))) {
+                    log_scroll_jump = 1;
+                    auto_follow = true;
                 } else if (finished &&
                            (ev.key.key == SDLK_RETURN ||
                             ev.key.key == SDLK_KP_ENTER ||
                             ev.key.key == SDLK_SPACE)) {
                     running = false;
                 }
+            } else if (ev.type == SDL_EVENT_MOUSE_WHEEL && ev.wheel.y > 0.0f) {
+                auto_follow = false;
             }
         };
         if (has_pending_ev) {
@@ -2220,8 +2244,20 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             char cnt_buf[32];
             std::snprintf(cnt_buf, sizeof(cnt_buf), "%llu events", (unsigned long long)total_log_events);
             const ImVec2 csz = font->CalcTextSizeA(hdr_sz, FLT_MAX, 0.0f, cnt_buf);
-            dl->AddText(font, hdr_sz, ImVec2(l1.x - 14.0f - csz.x, l0.y + 8.0f),
+            const float cnt_x = l1.x - 14.0f - csz.x;
+            dl->AddText(font, hdr_sz, ImVec2(cnt_x, l0.y + 8.0f),
                         u32(with_alpha(theme.text_muted, 0.75f)), cnt_buf);
+            if (!auto_follow && log_has_overflow) {
+                const char *p_txt = "Paused · G to follow";
+                const float p_sz = font_size * 0.60f;
+                const ImVec2 p_tsz = font->CalcTextSizeA(p_sz, FLT_MAX, 0.0f, p_txt);
+                const float p_w = p_tsz.x + p_sz * 1.16f;
+                const float p_h = p_sz * 1.48f;
+                draw_pill_badge(dl, font, p_sz,
+                                ImVec2(cnt_x - p_w - 10.0f, l0.y + (hdr_h - p_h) * 0.5f),
+                                p_txt, with_alpha(theme.warn, 0.16f),
+                                with_alpha(theme.warn, 0.48f), theme.warn);
+            }
             dl->AddLine(ImVec2(l0.x + 1.0f, l0.y + hdr_h),
                         ImVec2(l1.x - 1.0f, l0.y + hdr_h),
                         u32(with_alpha(theme.border, 0.65f)), 1.0f);
@@ -2240,17 +2276,40 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             const float row_w = ImGui::GetContentRegionAvail().x;
             const size_t n_logs = logs.size();
             const float total_h = (n_logs > 0) ? ((float)n_logs * row_step - sp_y) : 0.0f;
+            const float max_scroll = std::max(0.0f, total_h - log_view_h);
+            log_has_overflow = (max_scroll > 1.0f);
 
             /* Reserve exact virtual scroll height once and viewport-cull to visible rows only */
             const ImVec2 base_pos = ImGui::GetCursorScreenPos();
             if (total_h > 0.0f) {
                 ImGui::Dummy(ImVec2(row_w, total_h));
             }
-            if (scroll_bottom) {
-                ImGui::SetScrollY(std::max(0.0f, total_h - log_view_h));
-                scroll_bottom = false;
-            }
             const float cur_scroll = ImGui::GetScrollY();
+            if (log_scroll_jump < 0) {
+                ImGui::SetScrollY(0.0f);
+                auto_follow = false;
+                log_scroll_jump = 0;
+                log_scroll_delta_rows = 0;
+            } else if (log_scroll_jump > 0) {
+                ImGui::SetScrollY(max_scroll);
+                auto_follow = true;
+                log_scroll_jump = 0;
+                log_scroll_delta_rows = 0;
+                scroll_bottom = false;
+            } else if (log_scroll_delta_rows != 0) {
+                const float target_y = clampf(cur_scroll + (float)log_scroll_delta_rows * row_step,
+                                              0.0f, max_scroll);
+                ImGui::SetScrollY(target_y);
+                if (target_y >= max_scroll - 2.0f) {
+                    auto_follow = true;
+                }
+                log_scroll_delta_rows = 0;
+            } else if (auto_follow && scroll_bottom) {
+                ImGui::SetScrollY(max_scroll);
+                scroll_bottom = false;
+            } else if (!auto_follow && max_scroll > 1.0f && cur_scroll >= max_scroll - 2.0f) {
+                auto_follow = true;
+            }
             const size_t first_vis = (n_logs > 0 && cur_scroll > 0.0f)
                 ? std::min(n_logs, (size_t)std::floor(cur_scroll / row_step))
                 : 0;
@@ -2305,10 +2364,17 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                                   u32(with_alpha(theme.accent, 0.72f)), sb_w * 0.5f);
                 if (log_scroll_y > 1.0f) {
                     dl->AddRectFilledMultiColor(
-                        ImVec2(l0.x + 2.0f, l0.y + hdr_h + 1.0f),
-                        ImVec2(l1.x - 12.0f, l0.y + hdr_h + 15.0f),
-                        u32(with_alpha(theme.well_bg, 0.85f)), u32(with_alpha(theme.well_bg, 0.85f)),
+                        ImVec2(l0.x + 2.0f, l0.y + hdr_h + 2.0f),
+                        ImVec2(l1.x - 12.0f, l0.y + hdr_h + 22.0f),
+                        u32(with_alpha(theme.well_bg, 0.94f)), u32(with_alpha(theme.well_bg, 0.94f)),
                         u32(with_alpha(theme.well_bg, 0.0f)),  u32(with_alpha(theme.well_bg, 0.0f)));
+                }
+                if (log_scroll_y < log_scroll_max - 1.0f) {
+                    dl->AddRectFilledMultiColor(
+                        ImVec2(l0.x + 2.0f, l1.y - 22.0f),
+                        ImVec2(l1.x - 12.0f, l1.y - 2.0f),
+                        u32(with_alpha(theme.well_bg, 0.0f)),  u32(with_alpha(theme.well_bg, 0.0f)),
+                        u32(with_alpha(theme.well_bg, 0.94f)), u32(with_alpha(theme.well_bg, 0.94f)));
                 }
             }
         }
@@ -2329,7 +2395,13 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             dl->AddText(font, hint_sz, ImVec2(kx, lbl_y), u32(theme.text_muted), "Cancel");
             kx += csz_k.x + 16.0f;
             kx += draw_keycap(dl, font, hint_sz, ImVec2(kx, key_y), "^T", theme) + 8.0f;
+            const ImVec2 tsz_k = font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, "Theme");
             dl->AddText(font, hint_sz, ImVec2(kx, lbl_y), u32(theme.text_muted), "Theme");
+            if (log_has_overflow) {
+                kx += tsz_k.x + 16.0f;
+                kx += draw_keycap(dl, font, hint_sz, ImVec2(kx, key_y), "j/k", theme) + 8.0f;
+                dl->AddText(font, hint_sz, ImVec2(kx, lbl_y), u32(theme.text_muted), "Scroll");
+            }
         } else {
             char done_msg[96];
             if (had_error) {
