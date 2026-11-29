@@ -430,44 +430,87 @@ export_sdl_env() {
 # ---------------------------------------------------------------------------
 # Inline graphical ImGui card (sdl_kitty_ask) + plain-TTY fallback
 # ---------------------------------------------------------------------------
+RETINA_COLS=80
+RETINA_ROWS=24
+RETINA_PX_W=0
+RETINA_PX_H=0
+RETINA_CELL_W=16
+RETINA_CELL_H=32
+RETINA_FB_MAX=""
+RETINA_PLACE_CELLS="1"
+RETINA_EFF_CELL_H=""
+
+# Query live terminal physical pixels & cell geometry via CSI 14t + stty size
+# so widgets render at crisp 1:1 physical Retina pixels (within Rex's 10MB cap)
+# and match the user's native terminal font size automatically.
+query_term_retina() {
+  RETINA_COLS=80; RETINA_ROWS=24
+  RETINA_PX_W=0; RETINA_PX_H=0
+  RETINA_CELL_W=16; RETINA_CELL_H=32
+  RETINA_FB_MAX=""; RETINA_PLACE_CELLS="1"; RETINA_EFF_CELL_H=""
+
+  local sz=""
+  sz="$(stty size </dev/tty 2>/dev/null || true)"
+  if [ -n "$sz" ]; then
+    RETINA_ROWS="${sz%% *}"
+    RETINA_COLS="${sz##* }"
+  fi
+  [ "$RETINA_COLS" -lt 20 ] && RETINA_COLS=80
+  [ "$RETINA_ROWS" -lt 8 ] && RETINA_ROWS=24
+
+  local old_stty="" rep=""
+  old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
+  if [ -n "$old_stty" ]; then
+    stty -echo -icanon min 0 time 1 </dev/tty 2>/dev/null || true
+    printf '\033[14t' >/dev/tty 2>/dev/null || true
+    IFS='t' read -r rep </dev/tty 2>/dev/null || true
+    stty "$old_stty" </dev/tty 2>/dev/null || true
+    case "$rep" in
+      *"4;"*";"*)
+        local rest="${rep#*4;}"
+        local hp="${rest%%;*}"
+        local wp="${rest#*;}"
+        case "$wp" in *[!0-9]*|"") ;; *) RETINA_PX_W="$wp" ;; esac
+        case "$hp" in *[!0-9]*|"") ;; *) RETINA_PX_H="$hp" ;; esac
+        ;;
+    esac
+  fi
+
+  if [ "$RETINA_PX_W" -ge 320 ] && [ "$RETINA_PX_H" -ge 200 ]; then
+    RETINA_CELL_W=$(( RETINA_PX_W / RETINA_COLS ))
+    RETINA_CELL_H=$(( RETINA_PX_H / RETINA_ROWS ))
+    [ "$RETINA_CELL_W" -lt 6 ] && RETINA_CELL_W=16
+    [ "$RETINA_CELL_H" -lt 12 ] && RETINA_CELL_H=32
+
+    local is_rex=0
+    if [ "${TERM_PROGRAM:-}" = "rex" ] || [ -n "${REX_SESSION:-}" ]; then
+      is_rex=1
+    fi
+    local px_area=$(( RETINA_PX_W * RETINA_PX_H ))
+    if [ "$is_rex" -eq 1 ] && [ "$px_area" -gt 2350000 ]; then
+      local scaled=""
+      scaled="$(awk -v w="$RETINA_PX_W" -v h="$RETINA_PX_H" -v ch="$RETINA_CELL_H" 'BEGIN{
+        s = sqrt(2350000.0 / (w * h));
+        nw = int(w * s); nh = int(h * s); nch = int(ch * s + 0.5);
+        printf "%d %d %d\n", nw, nh, nch;
+      }')"
+      local nw="${scaled%% *}" rest2="${scaled#* }"
+      local nh="${rest2%% *}" nch="${rest2##* }"
+      RETINA_FB_MAX="${nw}x${nh}"
+      RETINA_PLACE_CELLS="1"
+      RETINA_EFF_CELL_H="$nch"
+    else
+      RETINA_FB_MAX="0"
+      RETINA_PLACE_CELLS="0"
+      RETINA_EFF_CELL_H="$RETINA_CELL_H"
+    fi
+  fi
+}
+
 run_imgui_ask() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
-  local multi=0 has_tabs=0 has_preview=0 has_sub=0 cur_tab_n=0 max_tab_n=0 pos=0 skip_next=0 a
-  for a in "$@"; do
-    if [ "$skip_next" -eq 1 ]; then
-      skip_next=0
-      continue
-    fi
-    case "$a" in
-      --multi|-m) multi=1 ;;
-      --preview) has_preview=1 ;;
-      --print|--filter) ;;
-      --out|-o|--font-size|--theme|--subtitle|--placeholder|--default|--limit|--selected) skip_next=1 ;;
-      --tab)
-        has_tabs=1
-        [ "$cur_tab_n" -gt "$max_tab_n" ] && max_tab_n="$cur_tab_n"
-        cur_tab_n=0
-        skip_next=1
-        ;;
-      -*) ;;
-      *)
-        if [ "$pos" -gt 0 ]; then
-          cur_tab_n=$((cur_tab_n + 1))
-          case "$a" in
-            *"|"*"|"*) has_preview=1; has_sub=1 ;;
-            *"|"*)     has_sub=1 ;;
-          esac
-        fi
-        pos=$((pos + 1))
-        ;;
-    esac
-  done
-  [ "$cur_tab_n" -gt "$max_tab_n" ] && max_tab_n="$cur_tab_n"
-  local nopt="$max_tab_n"
-  [ "$nopt" -lt 2 ] && nopt=2
-  [ "$nopt" -gt 12 ] && nopt=12
-
+  query_term_retina
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
   printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
@@ -477,7 +520,9 @@ run_imgui_ask() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -491,6 +536,7 @@ run_imgui_panel() {
   [ -x "$bin" ] || return 200
   local mode_hint="$1"
   shift
+  query_term_retina
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
@@ -501,7 +547,9 @@ run_imgui_panel() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -509,23 +557,18 @@ run_imgui_panel() {
   return "$rc"
 }
 
-# Inline scrollback Retina card (leaves image in terminal scrollback without clearing screen!)
+# Inline scrollback Retina card (true 1:1 physical Retina pixels, leaves image in scrollback!)
 run_imgui_inline_card() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
   local want_rows="$1"
   shift
 
-  local cols=80 rows=24 sz=""
-  sz="$(stty size </dev/tty 2>/dev/null || true)"
-  if [ -n "$sz" ]; then
-    rows="${sz%% *}"
-    cols="${sz##* }"
-  fi
+  query_term_retina
+  local cols="$RETINA_COLS" rows="$RETINA_ROWS"
 
-  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
-  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt 96 ] && vp_w=96
-  [ "$vp_w" -lt 44 ] && vp_w=44
+  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 2))}"
+  [ "$vp_w" -lt 40 ] && vp_w=40
   local vp_h="$want_rows"
   [ "$vp_h" -lt 6 ] && vp_h=6
   [ "$vp_h" -gt $((rows - 2)) ] && vp_h=$((rows - 2))
@@ -565,18 +608,27 @@ run_imgui_inline_card() {
     [ "$start_row" -lt 1 ] && start_row=1
   fi
 
-  local fb_w=$((vp_w * 16))
-  local fb_h=$((vp_h * 32))
-  if [ "$fb_w" -gt 1440 ]; then
-    fb_h=$((fb_h * 1440 / fb_w))
-    fb_w=1440
+  # True 1:1 physical Retina pixel sizing when CSI 14t succeeded (zero GPU stretch!)
+  local fb_w=0 fb_h=0 place_c="1" eff_ch="$RETINA_CELL_H"
+  if [ "$RETINA_PX_W" -ge 320 ] && [ "$RETINA_PX_H" -ge 200 ]; then
+    fb_w=$(( RETINA_PX_W - RETINA_CELL_W * 2 ))
+    [ "$fb_w" -gt 2400 ] && fb_w=2400
+    [ "$fb_w" -lt 640 ] && fb_w=640
+    fb_h=$(( vp_h * RETINA_CELL_H ))
+    local max_h=$(( 2400000 / fb_w ))
+    [ "$max_h" -gt 1200 ] && max_h=1200
+    [ "$fb_h" -gt "$max_h" ] && fb_h="$max_h"
+    [ "$fb_h" -lt 220 ] && fb_h=220
+    place_c="0"
+  else
+    fb_w=$((vp_w * 16))
+    fb_h=$((vp_h * 32))
+    [ "$fb_w" -gt 1440 ] && fb_w=1440
+    [ "$fb_h" -gt 760 ] && fb_h=760
+    [ "$fb_w" -lt 640 ] && fb_w=640
+    [ "$fb_h" -lt 220 ] && fb_h=220
+    eff_ch=""
   fi
-  if [ "$fb_h" -gt 760 ]; then
-    fb_w=$((fb_w * 760 / fb_h))
-    fb_h=760
-  fi
-  [ "$fb_w" -lt 640 ] && fb_w=640
-  [ "$fb_h" -lt 220 ] && fb_h=220
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
@@ -586,9 +638,10 @@ run_imgui_inline_card() {
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="0" \
   SDL_KITTY_MOUSE="0" \
-  SDL_KITTY_PLACE_CELLS="1" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$place_c}" \
   SDL_KITTY_VIEWPORT="2,${start_row},${vp_w},${vp_h}" \
   SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$eff_ch}" \
   SDL_KITTY_LEAVE_IMAGES="1" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
   local end_row=$((start_row + vp_h))
@@ -620,6 +673,7 @@ run_imgui_progress() {
     extra_args=(--feed "$fifo")
   fi
 
+  query_term_retina
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
   printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
@@ -629,7 +683,9 @@ run_imgui_progress() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" --progress ${extra_args[@]+"${extra_args[@]}"} "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
@@ -680,6 +736,7 @@ run_imgui_card() {
   [ -x "$bin" ] || return 200
   local mode_hint="$1"
   shift
+  query_term_retina
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
@@ -690,7 +747,9 @@ run_imgui_card() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$RETINA_PLACE_CELLS}" \
+  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$RETINA_FB_MAX}" \
+  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$RETINA_EFF_CELL_H}" \
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?

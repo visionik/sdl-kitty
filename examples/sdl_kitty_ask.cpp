@@ -903,9 +903,18 @@ static float responsive_font_size(const AskConfig &cfg, float base_font_size, in
 {
     if (cfg.font_size > 0.0f) return base_font_size;
     if (cur_w <= 0 || cur_h <= 0) return base_font_size;
-    const float w_sz = (float)cur_w / 40.0f;
-    const float h_sz = (float)cur_h / 22.0f;
-    return clampf(std::min(w_sz, h_sz), 16.0f, 28.0f);
+    float target = std::min((float)cur_w / 34.0f, (float)cur_h / 18.0f);
+    const char *ch_env = std::getenv("SDL_KITTY_ASK_CELL_H");
+    if (ch_env && ch_env[0]) {
+        const float cell_h = (float)std::atof(ch_env);
+        if (cell_h >= 14.0f && cell_h <= 120.0f) {
+            /* Match native terminal glyph height (~82% of physical cell_h),
+             * gently bounded so narrow/short splits never clip. */
+            const float cell_target = cell_h * 0.82f;
+            target = std::min(cell_target, std::min((float)cur_w / 28.0f, (float)cur_h / 14.0f));
+        }
+    }
+    return clampf(target, 16.0f, 46.0f);
 }
 
 static void compute_glass_card_bounds(ImVec2 wp, ImVec2 ws,
@@ -2285,7 +2294,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
         const float ideal_card_h = clampf(font_size * 20.5f + (float)std::min(logs.size(), (size_t)8) * font_size * 0.90f,
-                                          420.0f, 700.0f);
+                                          font_size * 18.0f, font_size * 30.0f);
         ImVec2 cmin, cmax;
         compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
 
@@ -3206,9 +3215,9 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             if (!cfg.options[(size_t)i].subtitle.empty()) { any_sub_opt = true; break; }
         }
         const float row_est = any_sub_opt ? (font_size * 2.75f) : (font_size * 1.95f);
-        const float ideal_card_h = clampf(155.0f + (use_tabs ? 48.0f : 0.0f) + (search_open ? 48.0f : 0.0f) +
+        const float ideal_card_h = clampf(font_size * 6.5f + (use_tabs ? font_size * 2.0f : 0.0f) + (search_open ? font_size * 2.0f : 0.0f) +
                                           (float)std::max(3, (int)vis.size()) * row_est,
-                                          any_image ? 500.0f : 320.0f, 820.0f);
+                                          any_image ? (font_size * 21.0f) : (font_size * 13.5f), font_size * 34.0f);
         ImVec2 cmin, cmax;
         compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
 
@@ -4158,8 +4167,8 @@ static int run_confirm_mode(const AskConfig &cfg, const AskTheme &theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const float ideal_card_h = clampf(font_size * 11.5f + (sub.empty() ? 0.0f : font_size * 1.4f),
-                                          260.0f, 390.0f);
+        const float ideal_card_h = clampf(font_size * 11.8f + (sub.empty() ? 0.0f : font_size * 1.4f),
+                                          font_size * 11.0f, font_size * 16.5f);
         ImVec2 cmin, cmax;
         draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax, ideal_card_h);
 
@@ -4400,8 +4409,8 @@ static int run_input_mode(const AskConfig &cfg, const AskTheme &theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const float ideal_card_h = clampf(font_size * 12.2f + (sub.empty() ? 0.0f : font_size * 1.4f),
-                                          280.0f, 410.0f);
+        const float ideal_card_h = clampf(font_size * 12.6f + (sub.empty() ? 0.0f : font_size * 1.4f),
+                                          font_size * 11.8f, font_size * 17.5f);
         ImVec2 cmin, cmax;
         draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax, ideal_card_h);
 
@@ -4674,8 +4683,8 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const float ideal_card_h = clampf(font_size * 13.5f + (sub.empty() ? 0.0f : font_size * 1.4f),
-                                          310.0f, 440.0f);
+        const float ideal_card_h = clampf(font_size * 14.0f + (sub.empty() ? 0.0f : font_size * 1.4f),
+                                          font_size * 13.0f, font_size * 19.0f);
         ImVec2 cmin, cmax;
         draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax, ideal_card_h);
 

@@ -721,8 +721,8 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const float ideal_card_h = clampf(165.0f + (float)std::max(10, (int)entries.size()) * (font_size * 1.55f),
-                                          540.0f, 860.0f);
+        const float ideal_card_h = clampf(font_size * 7.0f + (float)std::max(10, (int)entries.size()) * (font_size * 1.55f),
+                                          font_size * 22.0f, font_size * 36.0f);
         ImVec2 cmin, cmax;
         compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
         const float cw = cmax.x - cmin.x;
@@ -972,7 +972,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                                        st0.y + ((st1.y - st0.y) - bsz.y) * 0.5f),
                                 u32(theme.text_muted), bm);
                 } else {
-                    const float code_sz = clampf(font_size * 0.62f, 12.0f, 18.0f);
+                    const float code_sz = clampf(font_size * 0.74f, 14.0f, 40.0f);
                     const float lh = code_sz * 1.40f;
                     float py = st0.y + 10.0f;
                     dl->PushClipRect(ImVec2(st0.x + 6.0f, st0.y + 6.0f),
@@ -1313,9 +1313,9 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const float ideal_card_h = clampf(195.0f + (search_open ? 46.0f : 0.0f) +
+        const float ideal_card_h = clampf(font_size * 8.2f + (search_open ? font_size * 2.0f : 0.0f) +
                                           (float)std::max(4, (int)vis.size()) * (font_size * 1.50f),
-                                          340.0f, 820.0f);
+                                          font_size * 14.0f, font_size * 34.0f);
         ImVec2 cmin, cmax;
         compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
         const float cw = cmax.x - cmin.x;
@@ -1790,8 +1790,8 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const float ideal_card_h = clampf(185.0f + (float)std::max(8, (int)lines.size() + 3) * (font_size * 1.46f),
-                                          420.0f, 780.0f);
+        const float ideal_card_h = clampf(font_size * 7.8f + (float)std::max(8, (int)lines.size() + 3) * (font_size * 1.46f),
+                                          font_size * 17.5f, font_size * 32.0f);
         ImVec2 cmin, cmax;
         compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
         const float cw = cmax.x - cmin.x, ch = cmax.y - cmin.y;
@@ -2174,7 +2174,8 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
         const float ideal_card_h = (lines.size() < 26)
-            ? clampf(165.0f + (float)std::max(8, (int)lines.size()) * (font_size * 1.32f), 360.0f, 860.0f)
+            ? clampf(font_size * 7.0f + (float)std::max(8, (int)lines.size()) * (font_size * 1.32f),
+                     font_size * 15.0f, font_size * 36.0f)
             : 0.0f;
         ImVec2 cmin, cmax;
         compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
@@ -2238,7 +2239,7 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         dl->AddRect(b0, b1, u32(theme.border), 12.0f, 0, 1.0f);
 
         const float view_h = std::max(40.0f, (b1.y - b0.y) - 14.0f);
-        const float txt_sz = clampf(font_size * 0.74f, 13.0f, 22.0f);
+        const float txt_sz = clampf(font_size * 0.86f, 15.0f, 44.0f);
         const float ln_h = txt_sz * 1.44f;
         const float gutter_w = cfg.show_line_numbers ? (txt_sz * 3.2f) : 12.0f;
 
@@ -2461,6 +2462,7 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
     ImGui::NewFrame();
 
     const ImGuiViewport *vp = ImGui::GetMainViewport();
+    font_size = responsive_font_size(cfg, font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::Begin("##render_canvas", nullptr,
@@ -2486,7 +2488,7 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
         } else if (cfg.border_style == "thick") {
             dl->AddRect(cmin, cmax, u32(with_alpha(theme.accent, 0.78f)), 16.0f, 0, 3.2f);
         }
-        const float sz = clampf(font_size * 1.05f, 18.0f, 32.0f);
+        const float sz = clampf(font_size * 1.10f, 20.0f, 56.0f);
         const float lh = sz * 1.42f;
         const float block_h = (float)lines.size() * lh;
         float y = cmin.y + std::max(pad_y, (ch - block_h) * 0.5f);
@@ -2509,7 +2511,7 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
         const ImVec2 w0(ix0, y), w1(ix1, cmax.y - pad_y);
         dl->AddRectFilled(w0, w1, u32(theme.well_bg), 10.0f);
         dl->AddRect(w0, w1, u32(theme.border), 10.0f, 0, 1.0f);
-        const float csz = clampf(font_size * 0.74f, 13.0f, 20.0f);
+        const float csz = clampf(font_size * 0.86f, 15.0f, 44.0f);
         const float lh = csz * 1.44f;
         float cy = w0.y + 12.0f;
         for (size_t i = 0; i < lines.size() && cy + csz <= w1.y - 10.0f; ++i) {
@@ -2524,7 +2526,7 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
         /* Rich Markdown Retina card (`gum format`) with inline `code` pills, **bold**, checkboxes & tables */
         float y = cmin.y + pad_y;
         bool in_code = false;
-        const float body_sz = clampf(font_size * 0.80f, 14.0f, 22.0f);
+        const float body_sz = clampf(font_size * 0.90f, 16.0f, 46.0f);
         for (size_t i = 0; i < lines.size() && y + body_sz <= cmax.y - pad_y; ++i) {
             const std::string &ln = lines[i];
             if (ln.rfind("```", 0) == 0) {
