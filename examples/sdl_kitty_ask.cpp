@@ -2715,6 +2715,19 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                         theme_toast_saved = true;
                         theme_toast_ms = SDL_GetTicks();
                     }
+                } else if (cfg.multi && key == SDLK_A && (mod & SDL_KMOD_CTRL)) {
+                    bool all_vis_sel = !vis.empty();
+                    for (size_t i = 0; i < vis.size(); ++i) {
+                        if (!selected[(size_t)vis[i].global_idx]) {
+                            all_vis_sel = false;
+                            break;
+                        }
+                    }
+                    for (size_t i = 0; i < vis.size(); ++i) {
+                        selected[(size_t)vis[i].global_idx] = !all_vis_sel;
+                    }
+                } else if (cfg.multi && key == SDLK_D && (mod & SDL_KMOD_CTRL)) {
+                    std::fill(selected.begin(), selected.end(), false);
                 } else if (key == SDLK_ESCAPE) {
                     if (search_open && (!cfg.start_filter || !search_query.empty())) {
                         if (!cfg.start_filter) {
@@ -3610,6 +3623,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         legend_item("Up/Dn", "Move");
         if (cfg.multi) {
             legend_item("Space", "Toggle");
+            legend_item("^A", "All");
         }
         if (use_tabs) {
             legend_item("Tab", "Tabs");
