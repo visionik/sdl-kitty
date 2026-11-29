@@ -3108,12 +3108,12 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             } else {
                 dl->AddText(font, s_sz, ImVec2(qx, qy), u32(theme.text), search_query.c_str());
             }
-            /* Blinking smooth caret */
+            /* Crisp 530ms Spotlight-style caret blink (lets idle filter sleep at <1% CPU) */
             const ImVec2 qsz = font->CalcTextSizeA(s_sz, FLT_MAX, 0.0f, search_query.c_str());
-            const float blink = 0.5f + 0.5f * std::sin(now_sec * 6.5f);
+            const bool caret_on = (((now_ms / 530) & 1) == 0);
             dl->AddLine(ImVec2(qx + qsz.x + 2.0f, sp0.y + sh * 0.24f),
                         ImVec2(qx + qsz.x + 2.0f, sp0.y + sh * 0.76f),
-                        u32(with_alpha(theme.accent, 0.35f + 0.65f * blink)), 2.0f);
+                        u32(with_alpha(theme.accent, caret_on ? 0.96f : 0.16f)), 2.0f);
 
             /* Match count pill on right */
             char mcnt[32];
@@ -3655,13 +3655,32 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         if (settle_frames > 0) --settle_frames;
         const bool preview_fading = show_preview && (preview_changed_ms > 0) &&
                                     ((SDL_GetTicks() - preview_changed_ms) < 200);
-        const bool ask_animating = any_animating || preview_fading || toast_visible || search_open ||
+        const bool ask_animating = any_animating || preview_fading || toast_visible ||
                                    ensure_focus_visible || (settle_frames > 0);
         if (ask_animating) {
             const Uint64 elapsed = SDL_GetTicks() - frame_start_ms;
             if (elapsed < 16) {
                 if (wait_for_input_ms((int)(16 - elapsed), &pending_ev, nullptr, -1)) {
                     has_pending_ev = true;
+                }
+            }
+        } else if (search_open) {
+            /* Sleep cleanly until next 530ms caret toggle; wakes in <0.1ms on any keypress.
+             * Cap poll slice at 80ms so bare-Esc disambiguation flushes promptly. */
+            const Uint64 blink_bucket = SDL_GetTicks() / 530;
+            while (!done) {
+                const Uint64 cur_ms = SDL_GetTicks();
+                if ((cur_ms / 530) != blink_bucket) {
+                    break;
+                }
+                const int rem_ms = 530 - (int)(cur_ms % 530);
+                bool tty_wake = false;
+                if (wait_for_input_ms(std::min(80, std::max(15, rem_ms)), &pending_ev, &tty_wake, -1)) {
+                    has_pending_ev = true;
+                    break;
+                }
+                if (tty_wake) {
+                    SDL_RenderPresent(renderer);
                 }
             }
         } else {
