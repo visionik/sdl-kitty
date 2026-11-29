@@ -22,7 +22,7 @@ Any dynamically linked SDL2 or SDL3 app that can run on a 2D software framebuffe
 - **Non-Kitty terminals:** Apple Terminal, Windows Terminal, and plain xterm cannot display Kitty graphics.
 
 ### Built-in Hotkeys (Every `sdlk run` App)
-- **`F12`**: Toggle the live glassmorphic performance HUD (FPS, frame time sparkline, transport mode, wire KB/f, dirty %).
+- **`F12` / `Shift+F12`**: Toggle the live glassmorphic performance HUD (FPS, frame time sparkline, transport mode, wire KB/f + MB/s, dirty %, async drops) and cycle it through all 4 screen corners.
 - **`F10`**: Save a lossless PNG screenshot to `~/Pictures/sdl-kitty` (`SDL_KITTY_CAPTURE_DIR`).
 - **`Shift+F10`**: Record live MP4 video via `ffmpeg` (with pulsing `● REC` indicator).
 

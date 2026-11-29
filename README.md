@@ -220,7 +220,7 @@ On macOS, `DYLD_LIBRARY_PATH=…/build/third_party/SDL` also works for apps that
 | `SDL_KITTY_TRANSMIT=shm\|zlib\|direct` | Force transmit medium |
 | `SDL_KITTY_ZLIB_LEVEL=1..9` | Override zlib/libdeflate level (auto: 3 parallel / 1 serial; auto-picks 4 over `SSH_CONNECTION`) |
 | `SDL_KITTY_ASYNC_DROP=0\|1` | Non-blocking latest-frame drop mailbox for full `a=T` frames (auto-on over `SSH_CONNECTION`) |
-| `SDL_KITTY_HUD=1\|SPEC` | Show live glassmorphic performance HUD (`F12` toggles anytime; `pos=top-right\|...;theme=tokyo\|amber\|nord\|light`) |
+| `SDL_KITTY_HUD=1\|SPEC` | Show live glassmorphic performance HUD (`F12` toggles, `Shift+F12` cycles corners; `pos=top-right\|top-left\|bottom-left\|bottom-right;theme=tokyo\|catppuccin\|amber\|nord\|light`) |
 | `SDL_KITTY_CAPTURE_DIR=DIR` | Output directory for `F10` lossless PNG screenshots & `Shift+F10` MP4 video capture (default `~/Pictures/sdl-kitty`) |
 | `SDL_KITTY_OVERLAY=SPEC` | Translucent Geist-TTF HUD toast over any SDL app: `pos=bottom\|top\|center\|...;delay=0.3s;duration=30s;fade=0.6s;toggle=F1;file=/path;theme=tokyo\|amber\|nord\|light;text=Line 1\nLine 2` |
 | `SDL_KITTY_ASK_THEME` / `FONT_SIZE` / `FONT` | Customize `sdlk ask` & `sdlk progress` (`tokyo`, `catppuccin`, `nord`, `amber`, `light`; default embedded Geist font) |
