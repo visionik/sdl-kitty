@@ -1913,20 +1913,61 @@ EOF
 # sdlk run — launch any SDL3 binary under Kitty video driver
 # ---------------------------------------------------------------------------
 cmd_run() {
+  local timeout_sec=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --hud)    export SDL_KITTY_HUD="1"; shift ;;
-      --hud=*)  export SDL_KITTY_HUD="${1#--hud=}"; shift ;;
-      --)       shift; break ;;
-      *)        break ;;
+      --hud)        export SDL_KITTY_HUD="1"; shift ;;
+      --hud=*)      export SDL_KITTY_HUD="${1#--hud=}"; shift ;;
+      --timeout|-t) timeout_sec="${2:-}"; shift 2 ;;
+      --timeout=*)  timeout_sec="${1#--timeout=}"; shift ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk run [--hud[=SPEC]] [--timeout SEC] [--] <command> [args...]
+
+Launch any dynamically linked SDL2 or SDL3 binary with the Kitty video driver.
+  --hud[=SPEC]     Enable live performance HUD
+  --timeout SEC    Stop child with SIGTERM after SEC seconds (exit 124 on timeout)
+EOF
+        return 0
+        ;;
+      --)           shift; break ;;
+      *)            break ;;
     esac
   done
   if [ $# -lt 1 ]; then
-    err "Usage: sdlk run [--hud[=SPEC]] <command> [args...]"
+    err "Usage: sdlk run [--hud[=SPEC]] [--timeout SEC] <command> [args...]"
     return 2
   fi
   export_sdl_env
-  exec "$@"
+  if [ -z "$timeout_sec" ]; then
+    exec "$@"
+  fi
+  case "$timeout_sec" in
+    *[!0-9.]*|'') err "Invalid --timeout value: ${timeout_sec}"; return 2 ;;
+  esac
+  local flag_file="${TMPDIR:-/tmp}/sdlk-timeout.$$"
+  rm -f "$flag_file"
+  "$@" &
+  local child_pid=$!
+  (
+    sleep "$timeout_sec" 2>/dev/null || true
+    if kill -0 "$child_pid" 2>/dev/null; then
+      : > "$flag_file"
+      kill -TERM "$child_pid" 2>/dev/null || true
+      sleep 1 2>/dev/null || true
+      kill -KILL "$child_pid" 2>/dev/null || true
+    fi
+  ) &
+  local wd_pid=$!
+  local rc=0
+  wait "$child_pid" 2>/dev/null || rc=$?
+  kill "$wd_pid" 2>/dev/null || true
+  wait "$wd_pid" 2>/dev/null || true
+  if [ -f "$flag_file" ]; then
+    rm -f "$flag_file"
+    return 124
+  fi
+  return "$rc"
 }
 
 # ---------------------------------------------------------------------------
@@ -2233,7 +2274,38 @@ EOF
       first=0
       printf '%s' "$(json_str "$d")"
     done
-    printf ']},"ok":%s}\n' "$overall_ok"
+    local fixes=()
+    if [ "$lib3_ok" != "true" ]; then
+      fixes+=("Build libSDL3 or reinstall sdl-kitty")
+    fi
+    if [ "$term_kind" = "apple-terminal" ]; then
+      fixes+=("Run inside Ghostty, Kitty, WezTerm, iTerm2, or Rex (Apple Terminal lacks Kitty graphics)")
+    elif [ "$term_kind" = "tmux" ]; then
+      fixes+=("Run outside tmux or enable tmux allow-passthrough for Kitty graphics")
+    fi
+    if [ "$has_tty" = "true" ] && [ "$gfx_ok" != "true" ]; then
+      fixes+=("Switch to a Kitty-graphics terminal (Ghostty, Kitty, WezTerm, iTerm2, Rex)")
+    fi
+    if [ "$has_tty" = "true" ] && [ "$kb_ok" != "true" ] && [ "$term_kind" = "wezterm" ]; then
+      fixes+=("Add 'config.enable_kitty_keyboard = true' to ~/.config/wezterm/wezterm.lua")
+    fi
+    if [ "$mame_ok" != "true" ]; then
+      fixes+=("Install MAME: $(mame_install_hint)")
+    elif [ "$mame_link" = "sdl2" ]; then
+      fixes+=("Upgrade to MAME >= 0.281 (SDL3) or ensure bundled sdl2-compat is present")
+    fi
+    if [ "$rom_count" -eq 0 ]; then
+      fixes+=("Run 'sdlk mame-roms' to download free legal ROMs or 'sdlk config set rompath <dir>'")
+    fi
+    printf ']},"fixes":['
+    first=1
+    local fx
+    for fx in ${fixes[@]+"${fixes[@]}"}; do
+      [ "$first" -eq 0 ] && printf ','
+      first=0
+      printf '%s' "$(json_str "$fx")"
+    done
+    printf '],"ok":%s}\n' "$overall_ok"
     return 0
   fi
 
@@ -2499,19 +2571,21 @@ cmd_uninstall() {
 # sdlk bench — real-terminal benchmark + auto-tune
 # ---------------------------------------------------------------------------
 cmd_bench() {
-  local frames=60 apply=0
+  local frames=60 apply=0 json_out=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --frames|-n) frames="$2"; shift 2 ;;
       --quick)     frames=30; shift ;;
       --apply)     apply=1; shift ;;
+      --json)      json_out=1; shift ;;
       -h|--help)
         cat <<'EOF'
-Usage: sdlk bench [--frames N] [--quick] [--apply]
+Usage: sdlk bench [--frames N] [--quick] [--apply] [--json]
 
 Benchmark Kitty graphics performance in your live terminal across transport
 modes (sparse a=f+zlib, full-frame zlib levels 3 & 4, and SHM/direct).
   --apply   Write the fastest tuned settings to ~/.config/sdl-kitty/env.sh
+  --json    Emit benchmark metrics & recommendation as machine-readable JSON
 EOF
         return 0
         ;;
@@ -2527,8 +2601,10 @@ EOF
 
   local term_kind
   term_kind="$(detect_terminal)"
-  printf '%ssdl-kitty live terminal benchmark%s (%s%s, %s frames/mode)\n\n' \
-    "$C_BOLD" "$C_RESET" "$term_kind" "${SSH_CONNECTION:+ · SSH}" "$frames"
+  if [ "$json_out" -eq 0 ]; then
+    printf '%ssdl-kitty live terminal benchmark%s (%s%s, %s frames/mode)\n\n' \
+      "$C_BOLD" "$C_RESET" "$term_kind" "${SSH_CONNECTION:+ · SSH}" "$frames"
+  fi
 
   local modes=(
     "sparse-af-z|sparse|zlib|1|1"
@@ -2570,6 +2646,42 @@ EOF
     fi
   done
 
+  local applied="false"
+  if [ -n "$best_full_name" ] && [ "$apply" -eq 1 ]; then
+    set_config_env_var "SDL_KITTY_TRANSMIT" "$best_tx"
+    set_config_env_var "SDL_KITTY_ZLIB_LEVEL" "$best_zl"
+    applied="true"
+  fi
+
+  if [ "$json_out" -eq 1 ]; then
+    local ssh_flag="false"
+    [ -n "${SSH_CONNECTION:-}" ] && ssh_flag="true"
+    printf '{"terminal":%s,"ssh":%s,"frames":%s,"results":[' \
+      "$(json_str "$term_kind")" "$ssh_flag" "$frames"
+    local first=1 r
+    for r in "${rows[@]}"; do
+      IFS='|' read -r label dim fps med p95 tx zl <<< "$r"
+      [ "$first" -eq 0 ] && printf ','
+      first=0
+      if [ "$fps" = "n/a" ]; then
+        printf '{"mode":%s,"res":null,"fps":null,"median_ms":null,"p95_ms":null,"transmit":%s,"zlib_level":%s}' \
+          "$(json_str "$label")" "$(json_str "$tx")" "$zl"
+      else
+        printf '{"mode":%s,"res":%s,"fps":%s,"median_ms":%s,"p95_ms":%s,"transmit":%s,"zlib_level":%s}' \
+          "$(json_str "$label")" "$(json_str "$dim")" "$fps" "$med" "$p95" "$(json_str "$tx")" "$zl"
+      fi
+    done
+    printf '],"recommended":'
+    if [ -n "$best_full_name" ]; then
+      printf '{"mode":%s,"transmit":%s,"zlib_level":%s,"fps":%s}' \
+        "$(json_str "$best_full_name")" "$(json_str "$best_tx")" "$best_zl" "$best_full_fps"
+    else
+      printf 'null'
+    fi
+    printf ',"applied":%s}\n' "$applied"
+    return 0
+  fi
+
   printf '  %-14s  %-10s  %8s  %10s  %10s\n' "MODE" "RES" "FPS" "MEDIAN" "P95"
   printf '  %-14s  %-10s  %8s  %10s  %10s\n' "--------------" "----------" "--------" "----------" "----------"
   local r tag
@@ -2587,9 +2699,7 @@ EOF
   if [ -n "$best_full_name" ]; then
     printf '\n'
     ok "Recommended full-frame config for ${term_kind}: SDL_KITTY_TRANSMIT=${best_tx} SDL_KITTY_ZLIB_LEVEL=${best_zl}"
-    if [ "$apply" -eq 1 ]; then
-      set_config_env_var "SDL_KITTY_TRANSMIT" "$best_tx"
-      set_config_env_var "SDL_KITTY_ZLIB_LEVEL" "$best_zl"
+    if [ "$applied" = "true" ]; then
       ok "Saved to ${CONFIG_ENV_FILE} (auto-loaded by sdlk)"
     fi
   fi
