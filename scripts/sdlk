@@ -3728,6 +3728,13 @@ _sdlk_completions() {
         COMPREPLY=( $(compgen -W "--multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab" -- "$cur") )
       fi
       ;;
+    progress)
+      if [ "$prev" = "--theme" ]; then
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--indeterminate --wait --auto-close --feed --subtitle --theme --font-size" -- "$cur") )
+      fi
+      ;;
     run)
       COMPREPLY=( $(compgen -W "--hud --timeout" -- "$cur") )
       ;;
@@ -3796,6 +3803,9 @@ _sdlk() {
     ask)
       _values 'ask' --multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab
       ;;
+    progress)
+      _values 'progress' --indeterminate --wait --auto-close --feed --subtitle --theme --font-size
+      ;;
     run)
       _values 'run' --hud --timeout
       ;;
@@ -3849,6 +3859,11 @@ complete -c sdlk -n "__fish_seen_subcommand_from ask" -l json -d "Emit structure
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l stdin -d "Read options from stdin"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l filter -d "Start with fuzzy filter open"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l default -d "Pre-focus index or label"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l indeterminate -d "Sliding comet bar until percentage arrives"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l wait -d "Keep card open until Close/Esc"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l auto-close -d "Auto-close delay in ms"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l feed -d "Read protocol from file or FIFO"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
 complete -c sdlk -n "__fish_seen_subcommand_from run" -l timeout -d "Stop child after N seconds"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l json -d "Emit JSON env map"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l fish -d "Emit fish set -gx exports"

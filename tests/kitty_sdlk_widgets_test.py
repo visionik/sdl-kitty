@@ -435,6 +435,82 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         assert p_jc.returncode == 255 and json.loads(jc_out.decode()) == {
             "cancelled": True, "indices": [], "selected": [], "items": [],
         }, (p_jc.returncode, jc_out)
+
+        # 14. Indeterminate sliding comet bar -> seamless determinate handoff + 600-line culled log burst
+        fifo2 = os.path.join(tmp, "comet.fifo")
+        os.mkfifo(fifo2)
+        cap2 = os.path.join(tmp, "cap2")
+        os.makedirs(cap2)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 1920, 1280))
+        p_ind = subprocess.Popen(
+            [bin_path, "--progress", "--indeterminate", "--feed", fifo2, "Comet & 600-line Burst"],
+            stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+            env={**env, "SDL_KITTY_CAPTURE_DIR": cap2}, start_new_session=True,
+        )
+        os.close(slave)
+        fw_fd = None
+        t_open = time.time() + 4.0
+        while fw_fd is None and time.time() < t_open:
+            drain_pty(master, 0.04)
+            try:
+                fw_fd = os.open(fifo2, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                pass
+        assert fw_fd is not None, "indeterminate FIFO never opened"
+        fl = fcntl.fcntl(fw_fd, fcntl.F_GETFL)
+        fcntl.fcntl(fw_fd, fcntl.F_SETFL, fl & ~os.O_NONBLOCK)
+        with os.fdopen(fw_fd, "w", buffering=1) as fw:
+            fw.write("indeterminate Configuring...\nlog -> Starting\n")
+            drain_pty(master, 0.25)
+            safe_write(master, b"\x1b[21~")  # F10 capture during comet sweep
+            drain_pty(master, 0.20)
+            fw.write("65 Streaming 600 build lines...\n")
+            for c in range(12):
+                fw.write("".join(f"log ✓ Built unit_{c*50+i:04d}.o\n" for i in range(50)))
+                drain_pty(master, 0.015)
+            fw.write("done All 600 built\n")
+        drain_pty(master, 0.35)
+        rc_ind = p_ind.wait(timeout=4.0)
+        os.close(master)
+        assert rc_ind == 0 and len(glob.glob(os.path.join(cap2, "*.png"))) >= 1, rc_ind
+
+        # 15. `sdlk progress "Title" -- <cmd...>` wrapper (plain fallback + Kitty PTY, rc=0 & non-zero rc)
+        r_wp0 = subprocess.run(
+            [sdlk, "progress", "Plain Wrap", "--", "sh", "-c", "echo wrapped-plain-ok"],
+            capture_output=True, text=True,
+            env={**os.environ, "SDLK_NO_GUI_PROMPT": "1"},
+        )
+        assert r_wp0.returncode == 0 and r_wp0.stdout.strip() == "wrapped-plain-ok", (r_wp0.returncode, r_wp0.stdout)
+        r_wp7 = subprocess.run(
+            [sdlk, "progress", "Plain Fail", "--", "sh", "-c", "exit 7"],
+            capture_output=True, text=True,
+            env={**os.environ, "SDLK_NO_GUI_PROMPT": "1"},
+        )
+        assert r_wp7.returncode == 7, r_wp7.returncode
+
+        for wrap_cmd, expect_rc in [
+            ("printf '[ 40%%] Compiling\\n[100%%] Built target demo\\n'", 0),
+            ("printf '[1/2] Step 1\\nerror: failed step\\n'; exit 5", 5),
+        ]:
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 1920, 1280))
+            def _ctty_wrap():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+            p_w = subprocess.Popen(
+                [sdlk, "progress", "--auto-close", "120", "Wrap Test", "--", "sh", "-c", wrap_cmd],
+                stdin=slave, stdout=slave, stderr=slave,
+                env={**env, "KITTY_WINDOW_ID": "1"},
+                preexec_fn=_ctty_wrap, pass_fds=(slave,),
+            )
+            os.close(slave)
+            t_w = time.time() + 6.0
+            while p_w.poll() is None and time.time() < t_w:
+                drain_pty(master, 0.04)
+            rc_w = p_w.wait(timeout=3.0)
+            os.close(master)
+            assert rc_w == expect_rc, (wrap_cmd, rc_w, expect_rc)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -541,7 +617,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 22 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 25 CLI + PTY widget assertions passed")
     return 0
 
 

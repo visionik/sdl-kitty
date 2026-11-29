@@ -13,7 +13,8 @@
 | `sdlk mame-roms [--list [--json]\|--all]` | Browse or download official free non-commercial ROMs from `mamedev.org` |
 | `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `imgui`, `mouse_paint`, ...) |
 | `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--tab`, `--preview`, `--theme`; plain-TTY fallback outside Kitty) |
-| `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card with sparkline, ETA, and timestamped activity log |
+| `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card (`--indeterminate` comet bar, sparkline, ETA, 2000-line timestamped log) |
+| `sdlk progress [opts] ["Title"] -- <cmd...>` | Wrap any command in a live progress card (auto-parses CMake/Ninja/CTest/`%`; exact exit code; plain passthrough outside Kitty) |
 | `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
 | `sdlk env [--json\|--fish]` | Print `SDL_*` / `DYLD_LIBRARY_PATH` exports (`eval "$(sdlk env)"`) |
 | `sdlk config [show\|get\|set\|unset\|path]` | Persist defaults to `~/.config/sdl-kitty/env.sh` (auto-loaded; explicit env overrides) |
@@ -43,6 +44,15 @@ echo "Selected: $branch"
 # Rich rows with subtitles and live preview PNGs:
 printf 'Metal Slug|1996 SNK|/path/mslug.png\n1942|1984 Capcom|/path/1942.png\n' \
   | sdlk ask --print 'Pick arcade game'
+```
+
+## One-Liner Command Progress (`sdlk progress -- <cmd...>`)
+
+Wrap any build, test, or download command in a live Retina progress card — starts with a sliding comet bar + live activity sparkline, automatically switches to determinate percentages when CMake (`[ 42%]`), Ninja (`[12/48]`), CTest (`3/8 Test #...`), or `%` lines appear, preserves the exact exit code, and runs the command directly untouched outside Kitty terminals:
+
+```bash
+sdlk progress "Building sdl-kitty" -- cmake --build build -j8
+sdlk progress --theme nord --wait "Running tests" -- ctest --test-dir build -R kitty
 ```
 
 ## Agent & CI Integration (`--json` & `--timeout`)
