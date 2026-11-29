@@ -50,6 +50,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <map>
+#include <poll.h>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -63,6 +64,39 @@ static const int kMaxExitMultiOptions = 7;
 static const int kMaxFileOptions = 512;
 static const int kExitCancel = 255;
 static const int kSparkSamples = 64;
+
+/* Kernel-sleep up to timeout_ms waiting for terminal input (STDIN_FILENO) or an
+ * optional feed fd, waking instantly on keypresses, mouse, SIGWINCH, or F10/F12
+ * without SDL_WaitEventTimeout's 1ms busy-poll fallback on software renderers. */
+static bool wait_for_input_ms(int timeout_ms, SDL_Event *out_ev,
+                              bool *saw_tty_or_sig, int extra_fd = -1)
+{
+    if (saw_tty_or_sig) *saw_tty_or_sig = false;
+    if (SDL_PollEvent(out_ev)) return true;
+    if (timeout_ms <= 0) return false;
+
+    struct pollfd pfds[2];
+    nfds_t nfds = 0;
+    pfds[nfds].fd = STDIN_FILENO;
+    pfds[nfds].events = POLLIN;
+    pfds[nfds].revents = 0;
+    ++nfds;
+    if (extra_fd >= 0) {
+        pfds[nfds].fd = extra_fd;
+        pfds[nfds].events = POLLIN | POLLHUP;
+        pfds[nfds].revents = 0;
+        ++nfds;
+    }
+
+    const int pr = poll(pfds, nfds, timeout_ms);
+    if (pr < 0 && errno == EINTR) {
+        if (saw_tty_or_sig) *saw_tty_or_sig = true;
+    } else if (pr > 0 && (pfds[0].revents & POLLIN)) {
+        if (saw_tty_or_sig) *saw_tty_or_sig = true;
+    }
+    SDL_PumpEvents();
+    return SDL_PollEvent(out_ev);
+}
 
 struct AskOption {
     std::string raw;
@@ -1500,26 +1534,38 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
 
     bool running = true;
     bool cancelled = false;
+    bool has_pending_ev = false;
+    SDL_Event pending_ev{};
+    int settle_frames = 4;
     (void)window;
 
     while (running) {
+        const Uint64 frame_start_ms = SDL_GetTicks();
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT) {
+        auto handle_prog_event = [&](const SDL_Event &ev) {
+            settle_frames = 3;
+            ImGui_ImplSDL3_ProcessEvent(&ev);
+            if (ev.type == SDL_EVENT_QUIT) {
                 cancelled = !finished;
                 running = false;
-            } else if (event.type == SDL_EVENT_KEY_DOWN) {
-                if (event.key.key == SDLK_ESCAPE) {
+            } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+                if (ev.key.key == SDLK_ESCAPE) {
                     cancelled = !finished;
                     running = false;
                 } else if (finished &&
-                           (event.key.key == SDLK_RETURN ||
-                            event.key.key == SDLK_KP_ENTER ||
-                            event.key.key == SDLK_SPACE)) {
+                           (ev.key.key == SDLK_RETURN ||
+                            ev.key.key == SDLK_KP_ENTER ||
+                            ev.key.key == SDLK_SPACE)) {
                     running = false;
                 }
             }
+        };
+        if (has_pending_ev) {
+            has_pending_ev = false;
+            handle_prog_event(pending_ev);
+        }
+        while (SDL_PollEvent(&event)) {
+            handle_prog_event(event);
         }
 
         if (!feed_eof && feed_fd >= 0) {
@@ -1885,6 +1931,35 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
+
+        if (!running) break;
+        if (settle_frames > 0) --settle_frames;
+        const bool bars_moving = (std::fabs(pct - display_pct) >= 0.001f) ||
+                                 (std::fabs(sub_pct - display_sub_pct) >= 0.001f);
+        const bool log_fading = !logs.empty() && (SDL_GetTicks() - logs.back().added_ms) < 220;
+        const bool prog_animating = !finished || (cfg.auto_close_ms > 0 && !had_error) ||
+                                    bars_moving || log_fading || (settle_frames > 0);
+        if (prog_animating) {
+            const Uint64 elapsed = SDL_GetTicks() - frame_start_ms;
+            if (elapsed < 16) {
+                const int wfd = (!feed_eof && feed_fd >= 0) ? feed_fd : -1;
+                if (wait_for_input_ms((int)(16 - elapsed), &pending_ev, nullptr, wfd)) {
+                    has_pending_ev = true;
+                }
+            }
+        } else {
+            while (running) {
+                bool tty_wake = false;
+                if (wait_for_input_ms(120, &pending_ev, &tty_wake, -1)) {
+                    has_pending_ev = true;
+                    break;
+                }
+                if (tty_wake) {
+                    /* Kitty driver intercepted F10/F12 or SIGWINCH arrived */
+                    SDL_RenderPresent(renderer);
+                }
+            }
+        }
     }
 
     if (feed_fd >= 0) {
@@ -2004,7 +2079,13 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         ensure_focus_visible = true;
     };
 
+    bool has_pending_ev = false;
+    SDL_Event pending_ev{};
+    int settle_frames = 4;
+
     while (!done) {
+        const Uint64 frame_start_ms = SDL_GetTicks();
+        bool any_animating = false;
         std::vector<VisRow> vis = build_visible(active_tab);
 
         /* Ensure focus_global points to a visible row if any exist */
@@ -2021,7 +2102,16 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         }
 
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        auto next_event = [&](SDL_Event *out) -> bool {
+            if (has_pending_ev) {
+                has_pending_ev = false;
+                *out = pending_ev;
+                return true;
+            }
+            return SDL_PollEvent(out);
+        };
+        while (next_event(&event)) {
+            settle_frames = 3;
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_QUIT) {
                 cancelled = true;
@@ -2305,6 +2395,9 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                 const float sp = 1.0f - std::exp(-20.0f * dt);
                 anim_tab_x += (target_px - anim_tab_x) * sp;
                 anim_tab_w += (target_pw - anim_tab_w) * sp;
+                if (std::fabs(target_px - anim_tab_x) < 0.35f) anim_tab_x = target_px;
+                if (std::fabs(target_pw - anim_tab_w) < 0.35f) anim_tab_w = target_pw;
+                if (anim_tab_x != target_px || anim_tab_w != target_pw) any_animating = true;
             }
 
             /* Sliding active pill */
@@ -2497,6 +2590,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                     anim_focus_y += (target_fy - anim_focus_y) * (1.0f - std::exp(-24.0f * dt));
                     if (std::fabs(target_fy - anim_focus_y) < 0.3f) {
                         anim_focus_y = target_fy;
+                    } else {
+                        any_animating = true;
                     }
                 }
             }
@@ -2823,6 +2918,32 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
+
+        if (done) break;
+        if (settle_frames > 0) --settle_frames;
+        const bool preview_fading = (SDL_GetTicks() - preview_changed_ms) < 200;
+        const bool ask_animating = any_animating || preview_fading || search_open ||
+                                   ensure_focus_visible || (settle_frames > 0);
+        if (ask_animating) {
+            const Uint64 elapsed = SDL_GetTicks() - frame_start_ms;
+            if (elapsed < 16) {
+                if (wait_for_input_ms((int)(16 - elapsed), &pending_ev, nullptr, -1)) {
+                    has_pending_ev = true;
+                }
+            }
+        } else {
+            while (!done) {
+                bool tty_wake = false;
+                if (wait_for_input_ms(120, &pending_ev, &tty_wake, -1)) {
+                    has_pending_ev = true;
+                    break;
+                }
+                if (tty_wake) {
+                    /* Kitty driver intercepted F10/F12 or SIGWINCH arrived */
+                    SDL_RenderPresent(renderer);
+                }
+            }
+        }
     }
 
     SDL_StopTextInput(window);
