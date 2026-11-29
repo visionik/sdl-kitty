@@ -142,6 +142,17 @@ def test_sdlk_cli(repo_root: str) -> None:
     assert meta_out.stdout.strip() == "Metal Slug|1996 Nazca / SNK (Neo Geo)|1942|Galaga", \
         f"unexpected classic ROM metadata: {meta_out.stdout!r}"
 
+    # Wave 2 subcommands help & spin fallback
+    for sub in ("confirm", "input", "slider", "spin", "gum"):
+        h = subprocess.run([sdlk, sub, "--help"], capture_output=True, text=True, check=True)
+        assert sub in h.stdout.lower(), f"missing help for sdlk {sub}"
+
+    sp = subprocess.run(
+        [sdlk, "spin", "--title", "Testing", "--show-output", "--", "sh", "-c", "echo spin_ok"],
+        capture_output=True, text=True, env=env, check=True
+    )
+    assert "spin_ok" in sp.stdout, f"spin fallback failed: {sp.stdout!r}"
+
 
 def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
     tmp = tempfile.mkdtemp(prefix="sdlk-widgets-test-")
@@ -252,6 +263,68 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         p.wait(timeout=3.0)
         os.close(master)
         assert p.returncode == 1, f"progress error expected rc=1, got {p.returncode}"
+
+        # 8. Confirm modal (yes=0, no=1, esc=255)
+        rc, err = run_ask_pty(bin_path, ["--confirm", "--affirmative", "Go", "--negative", "Stop", "Proceed?"], [
+            (0.15, b"\x1b[13u"),
+        ], fb="1152x448")
+        assert rc == 0, f"confirm yes expected 0, got {rc} ({err!r})"
+        rc, err = run_ask_pty(bin_path, ["--confirm", "Proceed?"], [
+            (0.15, b"n"),
+        ], fb="1152x448")
+        assert rc == 1, f"confirm no expected 1, got {rc} ({err!r})"
+        rc, err = run_ask_pty(bin_path, ["--confirm", "Proceed?"], [
+            (0.15, b"\x1b[27u"),
+        ], fb="1152x448")
+        assert rc == 255, f"confirm cancel expected 255, got {rc} ({err!r})"
+
+        # 9. Input card + --password mode
+        inp_file = os.path.join(tmp, "inp.txt")
+        rc, err = run_ask_pty(bin_path, ["--input", "--password", "--out", inp_file, "Secret"], [
+            (0.15, b"hunter2"),
+            (0.15, b"\x1b[13u"),
+        ], fb="1152x448")
+        assert rc == 0 and open(inp_file).read().strip() == "hunter2", f"input password failed: rc={rc}"
+
+        # 10. Slider card (+5 step -> 70)
+        sl_file = os.path.join(tmp, "sl.txt")
+        rc, err = run_ask_pty(bin_path, [
+            "--slider", "--out", sl_file, "--min", "0", "--max", "100", "--step", "5", "--value", "65", "Quality"
+        ], [
+            (0.10, b"\x1b[C"),
+            (0.15, b"\x1b[13u"),
+        ], fb="1152x448")
+        assert rc == 0 and open(sl_file).read().strip() == "70", f"slider failed: rc={rc}"
+
+        # 11. Ask --filter --print
+        fp_file = os.path.join(tmp, "fp.txt")
+        rc, err = run_ask_pty(bin_path, [
+            "--filter", "--print", "--out", fp_file, "Pick",
+            "Metal Slug|1996 SNK", "1942|1984 Capcom", "Galaga|1981 Namco"
+        ], [
+            (0.15, b"gal"),
+            (0.15, b"\x1b[13u"),
+        ])
+        assert rc == 0 and open(fp_file).read().strip() == "Galaga", f"filter --print failed: rc={rc}"
+
+        # 12. Indeterminate spin progress -> done (rc=0)
+        fifo_spin = os.path.join(tmp, "feed_spin")
+        os.mkfifo(fifo_spin)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 1920, 1280))
+        p = subprocess.Popen(
+            [bin_path, "--progress", "--indeterminate", "--feed", fifo_spin, "Spinning"],
+            stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env, start_new_session=True,
+        )
+        os.close(slave)
+        drain_pty(master, 0.35)
+        wf = open(fifo_spin, "w", buffering=1)
+        wf.write("0 Working...\nlog → Step A\ndone Finished\n")
+        wf.close()
+        drain_pty(master, 0.30)
+        p.wait(timeout=3.0)
+        os.close(master)
+        assert p.returncode == 0, f"indeterminate spin expected rc=0, got {p.returncode}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
