@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.6.1}"
+SDLK_VERSION="${SDLK_VERSION:-0.6.2}"
 
 # ---------------------------------------------------------------------------
 # Path resolution (installed prefix OR in-tree repo checkout)
@@ -95,6 +95,7 @@ fi
 DATA_DIR="${SDLK_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sdl-kitty}"
 ROMS_DIR="${SDLK_ROMS_DIR:-${DATA_DIR}/roms}"
 MAME_CFG_DIR="${SDLK_MAME_CFG_DIR:-${DATA_DIR}/mame-cfg}"
+MAME_SNAP_DIR="${SDLK_MAME_SNAP_DIR:-${DATA_DIR}/snap}"
 
 # ---------------------------------------------------------------------------
 # Color / formatting helpers (no ANSI when piped)
@@ -292,7 +293,7 @@ export_sdl_env() {
 run_imgui_ask() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
-  local multi=0 has_tabs=0 cur_tab_n=0 max_tab_n=0 pos=0 skip_next=0 a
+  local multi=0 has_tabs=0 has_preview=0 has_sub=0 cur_tab_n=0 max_tab_n=0 pos=0 skip_next=0 a
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then
       skip_next=0
@@ -300,7 +301,8 @@ run_imgui_ask() {
     fi
     case "$a" in
       --multi|-m) multi=1 ;;
-      --out|-o|--font-size|--theme) skip_next=1 ;;
+      --preview) has_preview=1 ;;
+      --out|-o|--font-size|--theme|--subtitle) skip_next=1 ;;
       --tab)
         has_tabs=1
         [ "$cur_tab_n" -gt "$max_tab_n" ] && max_tab_n="$cur_tab_n"
@@ -311,6 +313,10 @@ run_imgui_ask() {
       *)
         if [ "$pos" -gt 0 ]; then
           cur_tab_n=$((cur_tab_n + 1))
+          case "$a" in
+            *"|"*"|"*) has_preview=1; has_sub=1 ;;
+            *"|"*)     has_sub=1 ;;
+          esac
         fi
         pos=$((pos + 1))
         ;;
@@ -330,13 +336,17 @@ run_imgui_ask() {
 
   local extra_rows=0
   [ "$has_tabs" -eq 1 ] && extra_rows=2
+  local row_mult=2
+  [ "$has_sub" -eq 1 ] && row_mult=3
+  local max_vp_w=96
+  [ "$has_preview" -eq 1 ] && max_vp_w=112
   local vp_col="${SDL_KITTY_VIEWPORT_COL:-3}"
   local vp_row="${SDL_KITTY_VIEWPORT_ROW:-3}"
   local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
-  local vp_h="${SDL_KITTY_VIEWPORT_H:-$((8 + extra_rows + nopt * 2))}"
-  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt 96 ] && vp_w=96
-  [ "$vp_w" -lt 40 ] && vp_w=40
-  [ "$vp_h" -lt 14 ] && vp_h=14
+  local vp_h="${SDL_KITTY_VIEWPORT_H:-$((10 + extra_rows + nopt * row_mult))}"
+  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt "$max_vp_w" ] && vp_w="$max_vp_w"
+  [ "$vp_w" -lt 44 ] && vp_w=44
+  [ "$vp_h" -lt 16 ] && vp_h=16
   if [ "$((vp_col + vp_w - 1))" -gt "$cols" ] && [ "$cols" -gt "$vp_col" ]; then
     vp_w=$((cols - vp_col + 1))
   fi
@@ -344,11 +354,13 @@ run_imgui_ask() {
     vp_h=$((rows - vp_row - 1))
   fi
 
+  local max_fb_w=1600
+  [ "$has_preview" -eq 1 ] && max_fb_w=1680
   local fb_w=$((vp_w * 16))
   local fb_h=$((vp_h * 32))
-  if [ "$fb_w" -gt 1600 ]; then
-    fb_h=$((fb_h * 1600 / fb_w))
-    fb_w=1600
+  if [ "$fb_w" -gt "$max_fb_w" ]; then
+    fb_h=$((fb_h * max_fb_w / fb_w))
+    fb_w="$max_fb_w"
   fi
   if [ "$fb_h" -gt 960 ]; then
     fb_w=$((fb_w * 960 / fb_h))
@@ -367,9 +379,9 @@ run_imgui_ask() {
   {
     printf '\033[2J\033[H\033[?25l'
     if [ "$has_tabs" -eq 1 ]; then
-      printf '\033[1;1H\033[1m sdlk \033[0m  %s-select  (Tab/←→ tabs · click or 1-%d + Enter · Esc=cancel)' "$mode_label" "$max_key"
+      printf '\033[1;1H\033[1m sdlk \033[0m  %s-select  (↑↓ move · / filter · Tab tabs · 1-%d pick · Enter confirm · Esc cancel)' "$mode_label" "$max_key"
     else
-      printf '\033[1;1H\033[1m sdlk \033[0m  %s-select  (click or 1-%d + Enter · Esc=cancel)' "$mode_label" "$max_key"
+      printf '\033[1;1H\033[1m sdlk \033[0m  %s-select  (↑↓ move · / filter · 1-%d pick · Enter confirm · Esc cancel)' "$mode_label" "$max_key"
     fi
     printf '\033[H'
   } >/dev/tty 2>/dev/null || true
@@ -629,7 +641,7 @@ ui_ask_tabbed() {
 
   # Plain TTY fallback (flatten tabs with section headers)
   printf '\n%s%s%s\n' "$C_BOLD" "$question" "$C_RESET" >/dev/tty
-  local i=1 next_is_tab=0 arg
+  local i=1 next_is_tab=0 arg lbl rest sub
   for arg in "$@"; do
     if [ "$next_is_tab" -eq 1 ]; then
       printf '\n  %s[%s]%s\n' "$C_BOLD" "$arg" "$C_RESET" >/dev/tty
@@ -640,7 +652,28 @@ ui_ask_tabbed() {
       next_is_tab=1
       continue
     fi
-    printf '  %s%2d)%s %s\n' "$C_CYAN" "$i" "$C_RESET" "$arg" >/dev/tty
+    if [ "$arg" = "--subtitle" ]; then
+      next_is_tab=2
+      continue
+    fi
+    if [ "$next_is_tab" -eq 2 ]; then
+      next_is_tab=0
+      continue
+    fi
+    if [ "$arg" = "--preview" ]; then
+      continue
+    fi
+    lbl="${arg%%|*}"
+    sub=""
+    if [ "$lbl" != "$arg" ]; then
+      rest="${arg#*|}"
+      sub="${rest%%|*}"
+    fi
+    if [ -n "$sub" ]; then
+      printf '  %s%2d)%s %s %s— %s%s\n' "$C_CYAN" "$i" "$C_RESET" "$lbl" "$C_DIM" "$sub" "$C_RESET" >/dev/tty
+    else
+      printf '  %s%2d)%s %s\n' "$C_CYAN" "$i" "$C_RESET" "$lbl" >/dev/tty
+    fi
     i=$((i + 1))
   done
   local total=$((i - 1))
@@ -727,6 +760,51 @@ rom_title() {
     fi
   done
   printf '%s' "$want"
+}
+
+rom_meta() {
+  local want="$1" entry id rest
+  for entry in "${MAME_ROM_CATALOG[@]}"; do
+    id="${entry%%|*}"
+    if [ "$id" = "$want" ]; then
+      rest="${entry#*|}"
+      rest="${rest#*|}"
+      printf '%s' "${rest#*|}"
+      return 0
+    fi
+  done
+  printf 'Local arcade ROM (%s.zip)' "$want"
+}
+
+rom_snap() {
+  local id="$1" d cand
+  for d in \
+    "$MAME_SNAP_DIR" \
+    "${PWD}/snap" \
+    "$HOME/mame/snap" \
+    "$HOME/.mame/snap" \
+    "$HOME/Library/Application Support/mame/snap"; do
+    for cand in "${d}/${id}.png" "${d}/${id}/0000.png" "${d}/${id}/0001.png"; do
+      if [ -f "$cand" ]; then
+        printf '%s' "$cand"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+demo_preview() {
+  local id="$1" assets=""
+  if [ "$INSTALL_MODE" = "repo" ]; then
+    assets="${PREFIX}/examples/assets"
+  else
+    assets="${DEMOS_DIR}/assets"
+  fi
+  case "$id" in
+    dvd|dvd_sprite) [ -f "${assets}/dvd_player_iso.png" ] && printf '%s' "${assets}/dvd_player_iso.png" ;;
+    fireworks)      [ -f "${assets}/lake_night.png" ] && printf '%s' "${assets}/lake_night.png" ;;
+  esac
 }
 
 installed_roms() {
@@ -926,21 +1004,27 @@ EOF
     printf 'Note: These ROMs are licensed for %snon-commercial use only%s and downloaded\n' "$C_BOLD" "$C_RESET"
     printf 'directly from https://www.mamedev.org/roms/ into %s.\n' "$ROMS_DIR"
 
-    local ask_args=() ids=() entry id rest cat title mark last_cat=""
+    local ask_args=() ids=() entry id rest cat title meta snap mark last_cat=""
     for entry in "${MAME_ROM_CATALOG[@]}"; do
       id="${entry%%|*}"
       rest="${entry#*|}"
       cat="${rest%%|*}"
       rest="${rest#*|}"
       title="${rest%%|*}"
+      meta="${rest#*|}"
       if [ "$cat" != "$last_cat" ]; then
         ask_args+=(--tab "$cat")
         last_cat="$cat"
       fi
       mark=""
       [ -f "${ROMS_DIR}/${id}.zip" ] && mark=" (installed)"
+      snap="$(rom_snap "$id" 2>/dev/null || true)"
       ids+=("$id")
-      ask_args+=("${title}${mark}")
+      if [ -n "$snap" ]; then
+        ask_args+=("${title}${mark}|${meta}|${snap}")
+      else
+        ask_args+=("${title}${mark}|${meta}")
+      fi
     done
 
     ui_ask_tabbed multi "Select free mamedev.org ROMs (non-commercial use):" "${ask_args[@]}"
@@ -1022,7 +1106,7 @@ download_roms_graphical() {
       fi
 
       printf '%d [%d/%d] Downloading %s...\n' "$pct_start" "$idx" "$total" "$title"
-      printf 'sub 0 %s.zip (0%%)\n' "$id"
+      printf 'sub 0 %s.zip\n' "$id"
       printf 'log ↓ Downloading %s...\n' "$title"
 
       tmp_rc="${tmp}.rc"
@@ -1040,7 +1124,7 @@ download_roms_graphical() {
                   ''|*[!0-9]*) ;;
                   *)
                     [ "$p" -gt 100 ] && p=100
-                    printf 'sub %d %s.zip (%d%%)\n' "$p" "$id" "$p"
+                    printf 'sub %d %s.zip\n' "$p" "$id"
                     ;;
                 esac
                 ;;
@@ -1242,13 +1326,14 @@ cmd_mame() {
     warn "sdl-kitty is an SDL3 driver: upgrade to MAME >= 0.281, or install sdl2-compat so SDL2 routes through libSDL3."
   fi
 
-  # Detect whether caller already supplied -video, -rompath, or -cfg_directory
-  local has_video=0 has_rompath=0 has_cfgdir=0 a
+  # Detect whether caller already supplied -video, -rompath, -cfg_directory, or -snapshot_directory
+  local has_video=0 has_rompath=0 has_cfgdir=0 has_snapdir=0 a
   for a in "$@"; do
     case "$a" in
-      -video)         has_video=1 ;;
-      -rompath)       has_rompath=1 ;;
-      -cfg_directory) has_cfgdir=1 ;;
+      -video)              has_video=1 ;;
+      -rompath)            has_rompath=1 ;;
+      -cfg_directory)      has_cfgdir=1 ;;
+      -snapshot_directory) has_snapdir=1 ;;
     esac
   done
 
@@ -1260,6 +1345,11 @@ cmd_mame() {
   if [ "$has_cfgdir" -eq 0 ]; then
     ensure_mame_cfg
     args+=(-cfg_directory "$MAME_CFG_DIR")
+  fi
+
+  if [ "$has_snapdir" -eq 0 ]; then
+    mkdir -p "$MAME_SNAP_DIR"
+    args+=(-snapshot_directory "$MAME_SNAP_DIR")
   fi
 
   if [ "$has_rompath" -eq 0 ]; then
@@ -1406,8 +1496,15 @@ cmd_demo() {
   local err_log="${SDLK_DEMO_ERR:-/tmp/sdlk-demo.err}"
   if [ "${SDLK_IN_LAUNCHER:-0}" = "1" ]; then
     local rc=0
-    "$target_bin" "$@" 2>"$err_log" || rc=$?
+    if [ "$INSTALL_MODE" = "repo" ]; then
+      ( cd "$PREFIX" && "$target_bin" "$@" ) 2>"$err_log" || rc=$?
+    else
+      "$target_bin" "$@" 2>"$err_log" || rc=$?
+    fi
     return "$rc"
+  fi
+  if [ "$INSTALL_MODE" = "repo" ]; then
+    cd "$PREFIX" || true
   fi
   exec "$target_bin" "$@" 2>"$err_log"
 }
@@ -1418,13 +1515,14 @@ cmd_demo() {
 cmd_progress() {
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     cat <<'EOF'
-Usage: producer | sdlk progress [--wait] [--auto-close MS] [--theme NAME] [--font-size PX] "Title"
+Usage: producer | sdlk progress [--wait] [--auto-close MS] [--subtitle TEXT] [--theme NAME] [--font-size PX] "Title"
        sdlk progress --feed FILE [--wait] "Title"
 
-Render an inline Dear ImGui progress card driven by newline-delimited commands on stdin (or --feed):
+Render a Retina pixel-GUI progress card driven by newline-delimited commands on stdin (or --feed):
   <0..100> [status]      Update main progress bar (0-100%) and optional status text
   sub <0..100> [label]   Show/update secondary progress bar (sub -1 hides it)
-  log <text>             Append line to scrollable log (leading ✓/✗/↓ color-coded)
+  rate <num> [unit]      Push live throughput sample to the sparkline (e.g. rate 4.2 MB/s)
+  log <text>             Append line to activity log (leading ✓/✗/↓/→/! rendered as vector icons)
   title <text>           Update card heading
   done [status]          Mark complete (100%); auto-closes unless --wait
   error [status]         Mark failed and wait for Close/Esc
@@ -1444,14 +1542,16 @@ EOF
   local line
   while IFS= read -r line; do
     case "$line" in
-      "log "*)   printf '  %s\n' "${line#log }" ;;
-      "title "*) printf '%s%s%s\n' "$C_BOLD" "${line#title }" "$C_RESET" ;;
-      "sub "*)   ;;
-      "done "*)  ok "${line#done }" ;;
-      "done")    ok "Done" ;;
-      "error "*) err "${line#error }" ;;
-      "error")   err "Failed" ;;
-      *)         printf '  %s\n' "$line" ;;
+      "log "*)      printf '  %s\n' "${line#log }" ;;
+      "title "*)    printf '%s%s%s\n' "$C_BOLD" "${line#title }" "$C_RESET" ;;
+      "subtitle "*) ;;
+      "rate "*)     ;;
+      "sub "*)      ;;
+      "done "*)     ok "${line#done }" ;;
+      "done")       ok "Done" ;;
+      "error "*)    err "${line#error }" ;;
+      "error")      err "Failed" ;;
+      *)            printf '  %s\n' "$line" ;;
     esac
   done
 }
@@ -1462,9 +1562,10 @@ EOF
 cmd_ask() {
   if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk ask [--multi|-m] [--out FILE] "Question?" [--tab "Name"] "Opt 1" "Opt 2" ...
+Usage: sdlk ask [--multi|-m] [--out FILE] [--subtitle TEXT] [--preview] [--theme NAME] "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
 
-Render an inline Dear ImGui radio/checkbox card (optionally tabbed) inside your terminal.
+Render a Retina pixel-GUI picker card (optionally tabbed, fuzzy-searchable, with live image previews) inside your terminal.
+  Rich options:    "Label|Subtitle" or "Label|Subtitle|/path/to/preview.png"
   With --out FILE: writes selected 0-based indices (one per line) to FILE; exit 0 (OK) or 255 (cancel).
   Without --out:   single-select exit 0..n-1 (max 16); --multi exit bitmask 0..127 (max 7); cancel 255.
 EOF
@@ -2044,21 +2145,27 @@ cmd_launcher() {
   export SDLK_IN_LAUNCHER
 
   while true; do
-    local ask_args=() actions=() r title rom_count=0
+    local ask_args=() actions=() r title meta snap pv rom_count=0
 
     # Tab 1: MAME (all installed ROMs + download action — refreshed each loop!)
     ask_args+=(--tab "MAME")
     for r in $(installed_roms); do
       title="$(rom_title "$r")"
-      ask_args+=("${title}")
+      meta="$(rom_meta "$r")"
+      snap="$(rom_snap "$r" 2>/dev/null || true)"
+      if [ -n "$snap" ]; then
+        ask_args+=("${title}|${meta}|${snap}")
+      else
+        ask_args+=("${title}|${meta}")
+      fi
       actions+=("mame:${r}")
       rom_count=$((rom_count + 1))
     done
     if [ "$rom_count" -eq 0 ] && [ -n "$mame_bin" ] && [ -x "$mame_bin" ]; then
-      ask_args+=("Open MAME menu")
+      ask_args+=("Open MAME menu|Launch MAME system browser in terminal")
       actions+=("mame:")
     fi
-    ask_args+=("Download free MAME ROMs (mamedev.org)...")
+    ask_args+=("Download free MAME ROMs...|Official non-commercial arcade ROMs from mamedev.org")
     actions+=("mame-roms")
 
     # Tab 2: Built-in demos
@@ -2073,22 +2180,27 @@ cmd_launcher() {
         ask_args+=(--tab "Demos")
         demo_added=1
       fi
-      ask_args+=("${id} — ${desc}")
+      pv="$(demo_preview "$id" 2>/dev/null || true)"
+      if [ -n "$pv" ]; then
+        ask_args+=("${id}|${desc}|${pv}")
+      else
+        ask_args+=("${id}|${desc}")
+      fi
       actions+=("demo:${id}")
     done
 
     # Tab 3: Tools
     ask_args+=(--tab "Tools")
-    ask_args+=("Download free MAME ROMs (mamedev.org)")
+    ask_args+=("Download free MAME ROMs|Browse and install legal arcade ROMs from mamedev.org")
     actions+=("mame-roms")
-    ask_args+=("Benchmark this terminal (sdlk bench)")
+    ask_args+=("Benchmark terminal|Measure present latency, FPS, and dirty-rect efficiency")
     actions+=("bench")
-    ask_args+=("Run diagnostics (sdlk doctor)")
+    ask_args+=("Run diagnostics|Inspect Kitty graphics protocol, SDL3, and MAME setup")
     actions+=("doctor")
-    ask_args+=("Run setup wizard (sdlk setup)")
+    ask_args+=("Run setup wizard|Configure terminal profile and starter ROMs")
     actions+=("setup")
 
-    ui_ask_tabbed single "sdl-kitty (${SDLK_VERSION}) — pick a game, demo, or tool:" "${ask_args[@]}"
+    ui_ask_tabbed single "sdl-kitty (${SDLK_VERSION})" --subtitle "Pick an arcade game, interactive demo, or tool" "${ask_args[@]}"
     [ "$UI_RESULT" -eq 255 ] && return 0
 
     local act="${actions[$UI_RESULT]}"

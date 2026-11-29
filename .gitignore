@@ -14,3 +14,4 @@ cmake-build-*/
 # Local MAME runtime state
 cfg/
 nvram/
+snap/

@@ -27,16 +27,18 @@ curl -fsSL https://raw.githubusercontent.com/visionik/sdl-kitty/main/scripts/ins
 The installer drops `sdlk` into your `PATH` (with private `libSDL3` + `sdl2-compat` `libSDL2` so it never conflicts with Homebrew or system SDL), offers to install **MAME** if missing, and lets you pick free legal arcade ROMs directly from [mamedev.org/roms](https://www.mamedev.org/roms/):
 
 ```bash
-sdlk                         # persistent interactive launcher (tabbed ImGui card; returns after actions)
+sdlk                         # persistent interactive launcher (tabbed glass card with live previews)
 sdlk demo                    # bundled demos: fireworks, Dear ImGui, mouse_paint, alpha_blit...
 sdlk mame-roms               # download free non-commercial arcade ROMs from mamedev.org (graphical progress)
 sdlk mame --hud robby        # play Robby Roto in your terminal (F1 controls toast, F12 perf HUD, F10 PNG)
 sdlk run ffplay video.mp4    # run unmodified SDL2/SDL3 binaries with SDL_VIDEO_DRIVER=kitty
-sdlk ask "Pick?" A B         # inline Dear ImGui radio/checkbox card (Geist font, tokyo/preset themes)
-job | sdlk progress "Title"  # inline Dear ImGui animated progress card (dual bars + color-coded log)
+sdlk ask "Pick?" "A|Sub|a.png" "B|Sub"  # Retina picker card (Geist font, '/' fuzzy search, live PNG previews)
+job | sdlk progress "Title"  # Retina progress card (liquid-gradient dual bars, throughput sparkline, vector icons)
 sdlk bench --quick           # benchmark your live terminal across transports
 sdlk doctor                  # probe Kitty graphics & keyboard support + MAME linkage
 ```
+
+![sdlk ask with '/' fuzzy search & live Retina preview pane alongside sdlk progress with liquid-gradient bars and live throughput sparkline](docs/assets/widgets.png)
 
 ### Shared Ecosystem
 

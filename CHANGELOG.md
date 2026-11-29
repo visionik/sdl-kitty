@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.2] — 2026-11-29
+
+### Added
+- **Retina pixel-GUI overhaul for `sdlk ask` and `sdlk progress` (`examples/sdl_kitty_ask.cpp`):**
+  - Layered glassmorphic card chrome with top specular sheen hairline, balanced **Geist** typographic hierarchy, and refreshed 5-theme palettes (`tokyo`, `catppuccin`, `nord`, `amber`, `light`).
+  - **Custom `ImDrawList` option cards (`sdlk ask`):** spring-animated sliding focus card, vector radio/checkbox controls, keycap badges (`1`–`9`), segmented pill tabs with sliding active indicator, `Select all` / `Clear` multi-select pills, tactile footer keycap legend, and `--subtitle` support.
+  - **Instant `/` fuzzy search:** live-filters options with glowing cyan matched-character highlights and `N / M` match count.
+  - **Live Retina image preview pane:** pipe-delimited `"Label|Subtitle|/path/to/image.png"` options (or `--preview`) render crisp pre-scaled PNG/BMP previews via SDL3's built-in `SDL_LoadPNG` with smooth cross-fades; wired into `sdlk` launcher & `sdlk mame-roms` with automatic MAME snapshot discovery (`-snapshot_directory`).
+  - **Liquid-gradient progress & live sparkline (`sdlk progress`):** anti-aliased gradient pill bars with animated shimmer, glowing leading tip, dedicated non-clipping header rows, `Elapsed` & `ETA` pills, live throughput/velocity area sparkline (`rate <num> [unit]` or automatic `%/s`), emerald completion ring pulse, and 100% vector status icons (eliminating missing-glyph `?` tofu).
+
+### Fixed
+- **Repo-mode demo asset resolution (`scripts/sdlk`):** `sdlk demo` now runs in-repo binaries from the repo root so `fireworks` and `dvd` locate `examples/assets/*.png` regardless of current working directory.
+
 ## [0.6.1] — 2026-11-29
 
 ### Fixed
