@@ -1849,12 +1849,12 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         last_tick_ms = now_ms;
         const float now_sec = (float)now_ms * 0.001f;
 
-        /* Smooth exponential bar interpolation */
+        /* Smooth exponential bar interpolation (snap within ~0.2% to avoid sub-pixel tail churn) */
         const float alpha = 1.0f - std::exp(-13.0f * dt);
         display_pct += (pct - display_pct) * alpha;
-        if (std::fabs(pct - display_pct) < 0.001f) display_pct = pct;
+        if (std::fabs(pct - display_pct) < 0.0025f) display_pct = pct;
         display_sub_pct += (sub_pct - display_sub_pct) * (1.0f - std::exp(-16.0f * dt));
-        if (std::fabs(sub_pct - display_sub_pct) < 0.001f) display_sub_pct = sub_pct;
+        if (std::fabs(sub_pct - display_sub_pct) < 0.0025f) display_sub_pct = sub_pct;
 
         /* Sample automatic progress velocity every ~160ms when running without explicit rate */
         if (!explicit_rate && !finished && (now_ms - last_sample_ms) >= 160) {
@@ -2230,16 +2230,21 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
 
         if (!running) break;
         if (settle_frames > 0) --settle_frames;
-        const bool bars_moving = (std::fabs(pct - display_pct) >= 0.001f) ||
-                                 (std::fabs(sub_pct - display_sub_pct) >= 0.001f);
-        const bool log_fading = !logs.empty() && (SDL_GetTicks() - logs.back().added_ms) < 220;
-        const bool prog_animating = !finished || (cfg.auto_close_ms > 0 && !had_error) ||
-                                    bars_moving || log_fading || toast_visible || (settle_frames > 0);
+        const bool bars_moving = (std::fabs(pct - display_pct) >= 0.0025f) ||
+                                 (std::fabs(sub_pct - display_sub_pct) >= 0.0025f);
+        const bool log_fading = !logs.empty() && (SDL_GetTicks() - logs.back().added_ms) < 200;
+        const bool pulse_active = finished && !had_error && (SDL_GetTicks() - finished_at_ms) < 800;
+        const bool high_rate = bars_moving || log_fading || toast_visible || pulse_active || (settle_frames > 0);
+        const bool prog_animating = !finished || (cfg.auto_close_ms > 0 && !had_error) || high_rate;
         if (prog_animating) {
+            static const bool over_ssh = (std::getenv("SSH_CONNECTION") != nullptr);
+            /* 33ms (30fps) on active bar glides (24fps over SSH), 42ms (24fps) ambient shimmer
+             * (50ms over SSH) — poll() wakes in <0.1ms whenever new FIFO data or input arrives. */
+            const Uint64 budget_ms = high_rate ? (over_ssh ? 33 : 25) : (over_ssh ? 50 : 42);
             const Uint64 elapsed = SDL_GetTicks() - frame_start_ms;
-            if (elapsed < 16) {
+            if (elapsed < budget_ms) {
                 const int wfd = (!feed_eof && feed_fd >= 0) ? feed_fd : -1;
-                if (wait_for_input_ms((int)(16 - elapsed), &pending_ev, nullptr, wfd)) {
+                if (wait_for_input_ms((int)(budget_ms - elapsed), &pending_ev, nullptr, wfd)) {
                     has_pending_ev = true;
                 }
             }
