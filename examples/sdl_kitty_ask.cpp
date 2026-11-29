@@ -76,18 +76,45 @@ struct AskTab {
     std::vector<int> indices; /* global indices into AskConfig::options */
 };
 
+enum class CardMode {
+    Ask,
+    Progress,
+    Confirm,
+    Input,
+    Slider
+};
+
 struct AskConfig {
+    CardMode mode = CardMode::Ask;
     bool multi = false;
     bool progress = false;
+    bool indeterminate = false;
     bool wait_on_done = false;
     bool force_preview = false;
+    bool print_labels = false;
+    bool start_filter = false;
+    bool password = false;
+    bool default_yes = true;
+    int select_limit = 0; /* 0 = unlimited in --multi */
+    int char_limit = 256;
     int auto_close_ms = 0;
     float font_size = 0.0f; /* 0 = auto from framebuffer */
+    double slider_min = 0.0;
+    double slider_max = 100.0;
+    double slider_step = 1.0;
+    double slider_val = 50.0;
+    bool slider_val_set = false;
     std::string theme;
     std::string out_path;
     std::string feed_path;
     std::string question;
     std::string subtitle;
+    std::string placeholder;
+    std::string initial_value;
+    std::string affirmative = "Yes";
+    std::string negative = "No";
+    std::string unit;
+    std::vector<std::string> preselected;
     std::vector<AskOption> options;
     std::vector<AskTab> tabs;
 };
@@ -797,24 +824,22 @@ static void draw_liquid_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float frac,
         /* Compact pill (circle or short rounded rect): pure anti-aliased AddRectFilled */
         dl->AddRectFilled(p0, ImVec2(fill_x1, p1.y), u32(col_l), fr);
     } else {
-        /* Anti-aliased left & right circular end-caps + smooth horizontal gradient body */
+        /* Anti-aliased left & right circular end-caps + seamless horizontal gradient body */
         const float mid_x0 = p0.x + fr;
         const float mid_x1 = fill_x1 - fr;
-        const float u_mid0 = clampf(fr / std::max(1.0f, w), 0.0f, 1.0f);
-        const float u_mid1 = clampf((actual_w - fr) / std::max(1.0f, w), 0.0f, 1.0f);
-        const ImVec4 c_m0 = lerp_col(col_l, col_r, u_mid0);
-        const ImVec4 c_m1 = lerp_col(col_l, col_r, u_mid1);
 
         dl->AddCircleFilled(ImVec2(mid_x0, cy), fr, u32(col_l), 36);
         dl->AddCircleFilled(ImVec2(mid_x1, cy), fr, u32(c_end), 36);
         dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y), ImVec2(mid_x1, p1.y),
-                                    u32(c_m0), u32(c_m1), u32(c_m1), u32(c_m0));
+                                    u32(col_l), u32(c_end), u32(c_end), u32(col_l));
 
-        /* Subtle top gloss sheen strip along inner body */
-        dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y + 1.0f),
-                                    ImVec2(mid_x1, cy),
-                                    IM_COL32(255, 255, 255, 42), IM_COL32(255, 255, 255, 42),
-                                    IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+        /* Subtle top gloss sheen on progress tracks (omitted on short pill buttons to keep caps seamless) */
+        if (draw_track) {
+            dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y + 1.0f),
+                                        ImVec2(mid_x1, cy),
+                                        IM_COL32(255, 255, 255, 42), IM_COL32(255, 255, 255, 42),
+                                        IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+        }
 
         /* Animated gloss shimmer wave clipped inside pill body */
         if (active && (mid_x1 - mid_x0) > 12.0f) {
@@ -1155,18 +1180,17 @@ static void usage(const char *argv0)
 {
     std::fprintf(stderr,
                  "Usage:\n"
-                 "  %s [--multi|-m] [--out FILE] [--subtitle TEXT] [--preview]\n"
-                 "     [--font-size PX] [--theme NAME] \"Question\" [--tab \"Name\"] \"Opt[|Sub[|img.png]]\" ...\n"
-                 "  %s --progress --feed FILE [--wait] [--auto-close MS] [--subtitle TEXT]\n"
-                 "     [--font-size PX] [--theme NAME] \"Title\"\n"
-                 "  With --out FILE: up to %d options across any number of --tab groups;\n"
-                 "    writes 0-based indices (one per line) to FILE, exits 0 (OK) or %d (cancel).\n"
-                 "  Without --out: single-select 2-%d (exit 0..n-1), --multi 2-%d (bitmask 0..127).\n"
+                 "  %s [--multi|-m] [--limit N] [--filter] [--print] [--out FILE]\n"
+                 "     [--subtitle TEXT] [--placeholder TEXT] [--preview] [--font-size PX] [--theme NAME]\n"
+                 "     \"Question\" [--tab \"Name\"] \"Opt[|Sub[|img.png]]\" ...\n"
+                 "  %s --confirm [--affirmative YES] [--negative NO] [--default-no] [--subtitle TEXT] \"Question\"\n"
+                 "  %s --input [--placeholder TEXT] [--value TEXT] [--password] [--char-limit N] [--out FILE] \"Prompt\"\n"
+                 "  %s --slider [--min N] [--max N] [--step N] [--value N] [--unit TEXT] [--out FILE] \"Prompt\"\n"
+                 "  %s --progress --feed FILE [--indeterminate] [--wait] [--auto-close MS] [--subtitle TEXT] \"Title\"\n"
                  "  Themes: tokyo (default), catppuccin, nord, amber, light.\n"
                  "  Env: SDL_KITTY_ASK_THEME, SDL_KITTY_ASK_FONT_SIZE (px), SDL_KITTY_ASK_FONT (/path/to/font.ttf).\n"
                  "  Cancel / Esc: %d\n",
-                 argv0, argv0, kMaxFileOptions, kExitCancel,
-                 kMaxExitSingleOptions, kMaxExitMultiOptions, kExitCancel);
+                 argv0, argv0, argv0, argv0, argv0, kExitCancel);
 }
 
 static bool parse_args(int argc, char **argv, AskConfig *cfg)
@@ -1180,10 +1204,66 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             cfg->multi = true;
         } else if (std::strcmp(a, "--progress") == 0) {
             cfg->progress = true;
+            cfg->mode = CardMode::Progress;
+        } else if (std::strcmp(a, "--indeterminate") == 0) {
+            cfg->indeterminate = true;
+        } else if (std::strcmp(a, "--confirm") == 0) {
+            cfg->mode = CardMode::Confirm;
+        } else if (std::strcmp(a, "--input") == 0) {
+            cfg->mode = CardMode::Input;
+        } else if (std::strcmp(a, "--slider") == 0) {
+            cfg->mode = CardMode::Slider;
+        } else if (std::strcmp(a, "--print") == 0) {
+            cfg->print_labels = true;
+        } else if (std::strcmp(a, "--filter") == 0) {
+            cfg->start_filter = true;
+        } else if (std::strcmp(a, "--password") == 0) {
+            cfg->password = true;
+        } else if (std::strcmp(a, "--default-no") == 0) {
+            cfg->default_yes = false;
+        } else if (std::strcmp(a, "--default-yes") == 0) {
+            cfg->default_yes = true;
         } else if (std::strcmp(a, "--wait") == 0) {
             cfg->wait_on_done = true;
         } else if (std::strcmp(a, "--preview") == 0) {
             cfg->force_preview = true;
+        } else if (std::strcmp(a, "--limit") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--limit requires a number\n"); return false; }
+            cfg->select_limit = std::max(0, std::atoi(argv[++i]));
+            if (cfg->select_limit != 1) cfg->multi = true;
+        } else if (std::strcmp(a, "--char-limit") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--char-limit requires a number\n"); return false; }
+            cfg->char_limit = clampf((float)std::atoi(argv[++i]), 1.0f, 4096.0f);
+        } else if (std::strcmp(a, "--affirmative") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--affirmative requires text\n"); return false; }
+            cfg->affirmative = argv[++i];
+        } else if (std::strcmp(a, "--negative") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--negative requires text\n"); return false; }
+            cfg->negative = argv[++i];
+        } else if (std::strcmp(a, "--placeholder") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--placeholder requires text\n"); return false; }
+            cfg->placeholder = argv[++i];
+        } else if (std::strcmp(a, "--value") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--value requires text\n"); return false; }
+            cfg->initial_value = argv[++i];
+            cfg->slider_val = std::atof(cfg->initial_value.c_str());
+            cfg->slider_val_set = true;
+        } else if (std::strcmp(a, "--min") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--min requires a number\n"); return false; }
+            cfg->slider_min = std::atof(argv[++i]);
+        } else if (std::strcmp(a, "--max") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--max requires a number\n"); return false; }
+            cfg->slider_max = std::atof(argv[++i]);
+        } else if (std::strcmp(a, "--step") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--step requires a number\n"); return false; }
+            cfg->slider_step = std::atof(argv[++i]);
+            if (cfg->slider_step <= 0.0) cfg->slider_step = 1.0;
+        } else if (std::strcmp(a, "--unit") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--unit requires text\n"); return false; }
+            cfg->unit = argv[++i];
+        } else if (std::strcmp(a, "--selected") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--selected requires text\n"); return false; }
+            cfg->preselected.push_back(argv[++i]);
         } else if (std::strcmp(a, "--subtitle") == 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "--subtitle requires text\n");
@@ -1251,7 +1331,7 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
         }
     }
 
-    if (cfg->progress) {
+    if (cfg->mode == CardMode::Progress) {
         if (cfg->question.empty()) {
             cfg->question = "Working...";
         }
@@ -1259,6 +1339,22 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             std::fprintf(stderr, "--progress requires --feed FILE\n");
             return false;
         }
+        return true;
+    }
+    if (cfg->mode == CardMode::Confirm) {
+        if (cfg->question.empty()) cfg->question = "Are you sure?";
+        return true;
+    }
+    if (cfg->mode == CardMode::Input) {
+        if (cfg->question.empty()) cfg->question = "Enter a value";
+        return true;
+    }
+    if (cfg->mode == CardMode::Slider) {
+        if (cfg->question.empty()) cfg->question = "Select a value";
+        if (cfg->slider_max <= cfg->slider_min) cfg->slider_max = cfg->slider_min + 100.0;
+        if (!cfg->slider_val_set) cfg->slider_val = (cfg->slider_min + cfg->slider_max) * 0.5;
+        if (cfg->slider_val < cfg->slider_min) cfg->slider_val = cfg->slider_min;
+        if (cfg->slider_val > cfg->slider_max) cfg->slider_val = cfg->slider_max;
         return true;
     }
 
@@ -1276,13 +1372,15 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
     cfg->tabs.swap(nonempty);
 
     const size_t nopt = cfg->options.size();
-    const size_t max_opt = !cfg->out_path.empty()
+    const bool file_or_print = !cfg->out_path.empty() || cfg->print_labels;
+    const size_t min_opt = file_or_print ? 1u : (size_t)kMinOptions;
+    const size_t max_opt = file_or_print
                                ? (size_t)kMaxFileOptions
                                : (cfg->multi ? (size_t)kMaxExitMultiOptions
                                              : (size_t)kMaxExitSingleOptions);
 
-    if (nopt < (size_t)kMinOptions) {
-        std::fprintf(stderr, "need at least %d options\n", kMinOptions);
+    if (nopt < min_opt) {
+        std::fprintf(stderr, "need at least %zu option(s)\n", min_opt);
         return false;
     }
     if (nopt > max_opt) {
@@ -1293,28 +1391,56 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
     return true;
 }
 
+static int write_text_result(const AskConfig &cfg, const std::string &text)
+{
+    if (!cfg.out_path.empty()) {
+        FILE *fp = std::fopen(cfg.out_path.c_str(), "w");
+        if (!fp) {
+            std::fprintf(stderr, "failed to open --out file: %s\n", cfg.out_path.c_str());
+            return 2;
+        }
+        std::fprintf(fp, "%s\n", text.c_str());
+        if (std::fclose(fp) != 0) {
+            std::fprintf(stderr, "failed to close --out file: %s\n", cfg.out_path.c_str());
+            return 2;
+        }
+        return 0;
+    }
+    std::fprintf(stdout, "%s\n", text.c_str());
+    std::fflush(stdout);
+    return 0;
+}
+
 static int write_out_file(const AskConfig &cfg, const std::vector<bool> &selected)
 {
-    FILE *fp = std::fopen(cfg.out_path.c_str(), "w");
+    FILE *fp = cfg.out_path.empty() ? stdout : std::fopen(cfg.out_path.c_str(), "w");
     if (!fp) {
         std::fprintf(stderr, "failed to open --out file: %s\n", cfg.out_path.c_str());
         return 2;
     }
     for (size_t i = 0; i < selected.size(); ++i) {
         if (selected[i]) {
-            std::fprintf(fp, "%zu\n", i);
+            if (cfg.print_labels) {
+                std::fprintf(fp, "%s\n", cfg.options[i].label.c_str());
+            } else {
+                std::fprintf(fp, "%zu\n", i);
+            }
         }
     }
-    if (std::fclose(fp) != 0) {
-        std::fprintf(stderr, "failed to close --out file: %s\n", cfg.out_path.c_str());
-        return 2;
+    if (!cfg.out_path.empty()) {
+        if (std::fclose(fp) != 0) {
+            std::fprintf(stderr, "failed to close --out file: %s\n", cfg.out_path.c_str());
+            return 2;
+        }
+    } else {
+        std::fflush(fp);
     }
     return 0;
 }
 
 static int exit_code_for_selection(const AskConfig &cfg, const std::vector<bool> &selected)
 {
-    if (!cfg.out_path.empty()) {
+    if (!cfg.out_path.empty() || cfg.print_labels) {
         return write_out_file(cfg, selected);
     }
     const int n = (int)selected.size();
@@ -1680,7 +1806,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
         y += 8.0f;
 
         /* --- Primary Progress Card + Live Sparkline (side-by-side when wide enough) --- */
-        const bool show_spark = (iw >= 540.0f && ch >= 360.0f);
+        const bool show_spark = (!cfg.indeterminate && iw >= 540.0f && ch >= 360.0f);
         const float spark_w = show_spark ? clampf(iw * 0.30f, 180.0f, 290.0f) : 0.0f;
         const float gap_x = show_spark ? 14.0f : 0.0f;
         const float bar_area_w = iw - spark_w - gap_x;
@@ -1708,12 +1834,19 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
         const float bx0 = m0.x + box_pad_x;
         const float bx1 = m1.x - box_pad_x;
 
-        /* Primary bar header row: Status on left, crisp tabular % on right (NEVER clipped!) */
+        /* Primary bar header row: Status on left, crisp tabular % (or "LIVE") on right */
         char pct_buf[24];
-        std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", (int)std::lroundf(display_pct * 100.0f));
-        const ImVec2 pct_tsz = font->CalcTextSizeA(pct_sz, FLT_MAX, 0.0f, pct_buf);
+        if (cfg.indeterminate && !finished) {
+            std::snprintf(pct_buf, sizeof(pct_buf), "RUNNING");
+        } else {
+            std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", (int)std::lroundf(display_pct * 100.0f));
+        }
+        const float right_sz = (cfg.indeterminate && !finished) ? (font_size * 0.72f) : pct_sz;
+        const ImVec2 pct_tsz = font->CalcTextSizeA(right_sz, FLT_MAX, 0.0f, pct_buf);
         const ImVec4 pct_col = had_error ? theme.err : (finished ? theme.ok : theme.heading);
-        dl->AddText(font, pct_sz, ImVec2(bx1 - pct_tsz.x, by), u32(pct_col), pct_buf);
+        dl->AddText(font, right_sz,
+                    ImVec2(bx1 - pct_tsz.x, by + (pct_sz - right_sz) * 0.55f),
+                    u32(pct_col), pct_buf);
 
         const float st_max_w = std::max(40.0f, (bx1 - pct_tsz.x - 14.0f) - bx0);
         draw_text_ellipsis(dl, font, status_sz,
@@ -1721,12 +1854,25 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
                            st_max_w, u32(theme.text), status);
         by += pct_sz + 10.0f;
 
-        /* Liquid-gradient primary bar */
+        /* Liquid-gradient primary bar (or animated sliding comet bar for indeterminate spin) */
         const ImVec4 c_l = had_error ? theme.err : (finished ? theme.ok : theme.accent);
         const ImVec4 c_r = had_error ? lerp_col(theme.err, theme.warn, 0.35f)
                                      : (finished ? theme.accent2 : theme.accent2);
-        draw_liquid_bar(dl, ImVec2(bx0, by), ImVec2(bx1, by + bar_h),
-                        display_pct, c_l, c_r, theme, now_sec, !finished);
+        if (cfg.indeterminate && !finished) {
+            const float bw = bx1 - bx0;
+            const float r = bar_h * 0.5f;
+            dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + bar_h), u32(theme.well_bg), r);
+            dl->AddRect(ImVec2(bx0, by), ImVec2(bx1, by + bar_h),
+                        u32(with_alpha(theme.border, 0.85f)), r, 0, 1.0f);
+            const float comet_w = clampf(bw * 0.28f, bar_h * 2.5f, bw * 0.45f);
+            const float phase = 0.5f - 0.5f * std::cos(now_sec * 2.6f);
+            const float cx0 = bx0 + phase * (bw - comet_w);
+            draw_liquid_bar(dl, ImVec2(cx0, by), ImVec2(cx0 + comet_w, by + bar_h),
+                            1.0f, theme.accent, theme.accent2, theme, now_sec, false, false);
+        } else {
+            draw_liquid_bar(dl, ImVec2(bx0, by), ImVec2(bx1, by + bar_h),
+                            display_pct, c_l, c_r, theme, now_sec, !finished);
+        }
         by += bar_h;
 
         /* Optional secondary bar (clean label left, tabular %/size right — zero overlap!) */
@@ -1921,14 +2067,45 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
     int focus_global = (!cfg.tabs.empty() && !cfg.tabs[0].indices.empty())
                            ? cfg.tabs[0].indices[0]
                            : 0;
-    if (!cfg.multi && nopt > 0) {
+    /* Apply --selected pre-selections if provided */
+    bool any_pre = false;
+    for (const std::string &want : cfg.preselected) {
+        for (int i = 0; i < nopt; ++i) {
+            if (cfg.options[(size_t)i].label == want || cfg.options[(size_t)i].raw == want) {
+                selected[(size_t)i] = true;
+                if (!any_pre) {
+                    focus_global = i;
+                    any_pre = true;
+                }
+                if (!cfg.multi) break;
+            }
+        }
+    }
+    if (!cfg.multi && !any_pre && nopt > 0) {
         selected[(size_t)focus_global] = true;
     }
 
-    bool search_open = false;
+    bool search_open = cfg.start_filter;
     bool swallow_next_slash = false;
     std::string search_query;
     bool ensure_focus_visible = false;
+
+    auto toggle_multi = [&](int g) {
+        if (selected[(size_t)g]) {
+            selected[(size_t)g] = false;
+            return;
+        }
+        if (cfg.select_limit > 0) {
+            int cur = 0;
+            for (int i = 0; i < nopt; ++i) {
+                if (selected[(size_t)i]) ++cur;
+            }
+            if (cur >= cfg.select_limit) {
+                return;
+            }
+        }
+        selected[(size_t)g] = true;
+    };
 
     /* Smooth spring-eased animation state */
     float anim_tab_x = -1.0f;
@@ -2057,9 +2234,13 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                 const SDL_Keymod mod = event.key.mod;
 
                 if (key == SDLK_ESCAPE) {
-                    if (search_open) {
-                        search_open = false;
+                    if (search_open && !search_query.empty()) {
                         search_query.clear();
+                        if (!cfg.start_filter) {
+                            search_open = false;
+                        }
+                    } else if (search_open && !cfg.start_filter) {
+                        search_open = false;
                     } else {
                         cancelled = true;
                         done = true;
@@ -2068,6 +2249,10 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                     int nsel = 0;
                     for (int i = 0; i < nopt; ++i) {
                         if (selected[(size_t)i]) ++nsel;
+                    }
+                    if (nsel == 0 && cfg.multi && focus_vis_pos >= 0 && focus_vis_pos < (int)vis.size()) {
+                        toggle_multi(vis[(size_t)focus_vis_pos].global_idx);
+                        nsel = 1;
                     }
                     if (nsel > 0) {
                         confirmed = true;
@@ -2100,8 +2285,12 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                         ensure_focus_visible = true;
                     }
                 } else if (key == SDLK_TAB) {
-                    switch_tab(active_tab + ((mod & SDL_KMOD_SHIFT) ? -1 : 1));
-                    vis = build_visible(active_tab);
+                    if (use_tabs) {
+                        switch_tab(active_tab + ((mod & SDL_KMOD_SHIFT) ? -1 : 1));
+                        vis = build_visible(active_tab);
+                    } else if (cfg.multi && focus_vis_pos >= 0 && focus_vis_pos < (int)vis.size()) {
+                        toggle_multi(vis[(size_t)focus_vis_pos].global_idx);
+                    }
                 } else if (!search_open && use_tabs &&
                            (key == SDLK_LEFT || key == SDLK_LEFTBRACKET)) {
                     switch_tab(active_tab - 1);
@@ -2124,13 +2313,12 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                             focus_vis_pos = 0;
                             set_single_focus(vis[0].global_idx);
                         }
-                    } else {
+                    } else if (!cfg.start_filter) {
                         search_open = false;
                     }
                 } else if (!search_open && cfg.multi && key == SDLK_SPACE) {
                     if (focus_vis_pos >= 0 && focus_vis_pos < (int)vis.size()) {
-                        const int g = vis[(size_t)focus_vis_pos].global_idx;
-                        selected[(size_t)g] = !selected[(size_t)g];
+                        toggle_multi(vis[(size_t)focus_vis_pos].global_idx);
                     }
                 } else if (!search_open && key >= SDLK_1 && key <= SDLK_9) {
                     const int k = (int)(key - SDLK_1);
@@ -2139,7 +2327,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                         focus_vis_pos = k;
                         if (cfg.multi) {
                             focus_global = g;
-                            selected[(size_t)g] = !selected[(size_t)g];
+                            toggle_multi(g);
                         } else {
                             set_single_focus(g);
                         }
@@ -2409,9 +2597,11 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
             const float qx = sp0.x + sh * 0.96f;
             const float qy = sp0.y + (sh - s_sz) * 0.5f;
             if (search_query.empty()) {
+                const std::string ph = cfg.placeholder.empty()
+                                           ? std::string("Type to fuzzy-filter options...")
+                                           : sanitize_display_text(cfg.placeholder);
                 dl->AddText(font, s_sz, ImVec2(qx, qy),
-                            u32(with_alpha(theme.text_muted, 0.75f)),
-                            "Type to fuzzy-filter options...");
+                            u32(with_alpha(theme.text_muted, 0.75f)), ph.c_str());
             } else {
                 dl->AddText(font, s_sz, ImVec2(qx, qy), u32(theme.text), search_query.c_str());
             }
@@ -2522,7 +2712,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                 if (clicked) {
                     focus_global = g;
                     if (cfg.multi) {
-                        selected[(size_t)g] = !selected[(size_t)g];
+                        toggle_multi(g);
                     } else {
                         set_single_focus(g);
                     }
@@ -2835,6 +3025,743 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
     return exit_code_for_selection(cfg, selected);
 }
 
+/* -------------------------------------------------------------------------
+ * Glassmorphic Confirm Modal (`sdlk confirm` / `sdlk gum confirm`)
+ * Exit: 0 = affirmative, 1 = negative, 255 = Esc/cancel
+ * ------------------------------------------------------------------------- */
+
+static int run_confirm_mode(const AskConfig &cfg, const AskTheme &theme,
+                            SDL_Window *window, SDL_Renderer *renderer,
+                            ImFont *font, float font_size)
+{
+    (void)window;
+    bool focus_yes = cfg.default_yes;
+    float anim_pos = focus_yes ? 0.0f : 1.0f;
+    Uint64 last_tick_ms = SDL_GetTicks();
+    bool done = false;
+    int result = kExitCancel;
+
+    const std::string q = sanitize_display_text(cfg.question);
+    const std::string sub = sanitize_display_text(cfg.subtitle);
+    const std::string yes_lbl = sanitize_display_text(cfg.affirmative);
+    const std::string no_lbl = sanitize_display_text(cfg.negative);
+
+    while (!done) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_QUIT) {
+                result = kExitCancel;
+                done = true;
+            } else if (event.type == SDL_EVENT_KEY_DOWN) {
+                const SDL_Keycode k = event.key.key;
+                if (k == SDLK_ESCAPE) {
+                    result = kExitCancel;
+                    done = true;
+                } else if (k == SDLK_LEFT || k == SDLK_H) {
+                    focus_yes = true;
+                } else if (k == SDLK_RIGHT || k == SDLK_L) {
+                    focus_yes = false;
+                } else if (k == SDLK_TAB) {
+                    focus_yes = !focus_yes;
+                } else if (k == SDLK_Y) {
+                    result = 0;
+                    done = true;
+                } else if (k == SDLK_N) {
+                    result = 1;
+                    done = true;
+                } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+                    result = focus_yes ? 0 : 1;
+                    done = true;
+                }
+            }
+        }
+
+        const Uint64 now_ms = SDL_GetTicks();
+        const float dt = clampf((float)(now_ms - last_tick_ms) / 1000.0f, 0.001f, 0.1f);
+        last_tick_ms = now_ms;
+        const float now_sec = (float)now_ms * 0.001f;
+
+        const float target_pos = focus_yes ? 0.0f : 1.0f;
+        anim_pos += (target_pos - anim_pos) * (1.0f - std::exp(-22.0f * dt));
+
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        const ImGuiViewport *vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->WorkPos);
+        ImGui::SetNextWindowSize(vp->WorkSize);
+        ImGui::Begin("##confirm_canvas", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoBackground);
+
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        ImVec2 cmin, cmax;
+        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+
+        const float cw = cmax.x - cmin.x;
+        const float ch = cmax.y - cmin.y;
+        const float pad_x = clampf(cw * 0.05f, 22.0f, 44.0f);
+        const float pad_y = clampf(ch * 0.06f, 18.0f, 34.0f);
+        const float ix0 = cmin.x + pad_x;
+        const float ix1 = cmax.x - pad_x;
+        const float iw = ix1 - ix0;
+
+        const float title_sz = font_size * 1.26f;
+        const float sub_sz = font_size * 0.82f;
+        const float btn_sz = font_size * 0.96f;
+        const float btn_h = std::max(font_size * 2.0f, 54.0f);
+        const float footer_h = std::max(font_size * 1.35f, 36.0f);
+
+        const float stack_h = title_sz + (sub.empty() ? 0.0f : (sub_sz + 10.0f)) + 28.0f + btn_h;
+        float y = cmin.y + std::max(pad_y, (ch - footer_h - pad_y - stack_h) * 0.45f);
+
+        /* Sparkle badge + centered hero question */
+        const ImVec2 qsz = font->CalcTextSizeA(title_sz, FLT_MAX, 0.0f, q.c_str());
+        const float qx = ix0 + std::max(0.0f, (iw - qsz.x) * 0.5f);
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(qx, y), iw, u32(theme.text), q);
+        y += title_sz + 8.0f;
+
+        if (!sub.empty()) {
+            const ImVec2 ssz = font->CalcTextSizeA(sub_sz, FLT_MAX, 0.0f, sub.c_str());
+            const float sx = ix0 + std::max(0.0f, (iw - ssz.x) * 0.5f);
+            draw_text_ellipsis(dl, font, sub_sz, ImVec2(sx, y), iw, u32(theme.text_muted), sub);
+            y += sub_sz + 10.0f;
+        }
+        y += 22.0f;
+
+        /* Side-by-side Yes / No segmented glass buttons with sliding glow */
+        const float pair_w = std::min(iw, std::max(360.0f, font_size * 15.0f));
+        const float gap = 16.0f;
+        const float bw = (pair_w - gap) * 0.5f;
+        const float px = ix0 + (iw - pair_w) * 0.5f;
+
+        const ImVec2 y0(px, y);
+        const ImVec2 y1(px + bw, y + btn_h);
+        const ImVec2 n0(px + bw + gap, y);
+        const ImVec2 n1(px + pair_w, y + btn_h);
+
+        /* Sliding outer glow halo under focused button */
+        const float halo_x = y0.x + anim_pos * (bw + gap);
+        const ImVec4 halo_col = lerp_col(theme.accent, theme.err, anim_pos * 0.65f);
+        dl->AddRectFilled(ImVec2(halo_x - 3.0f, y - 3.0f),
+                          ImVec2(halo_x + bw + 3.0f, y + btn_h + 3.0f),
+                          u32(with_alpha(halo_col, 0.25f)), btn_h * 0.5f + 3.0f);
+
+        /* Affirmative button */
+        ImGui::SetCursorScreenPos(y0);
+        if (ImGui::InvisibleButton("##confirm_yes", ImVec2(bw, btn_h))) {
+            result = 0;
+            done = true;
+        }
+        const bool y_hov = ImGui::IsItemHovered();
+        if (y_hov) focus_yes = true;
+        if (focus_yes) {
+            draw_liquid_bar(dl, y0, y1, 1.0f, theme.accent, theme.accent2, theme, now_sec, false, false);
+        } else {
+            dl->AddRectFilled(y0, y1, u32(y_hov ? theme.surface_hover : theme.surface), btn_h * 0.5f);
+            dl->AddRect(y0, y1, u32(theme.border), btn_h * 0.5f, 0, 1.2f);
+        }
+        const ImVec2 ytsz = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, yes_lbl.c_str());
+        dl->AddText(font, btn_sz,
+                    ImVec2(y0.x + (bw - ytsz.x) * 0.5f, y0.y + (btn_h - ytsz.y) * 0.5f),
+                    u32(focus_yes ? theme.accent_text : theme.text), yes_lbl.c_str());
+
+        /* Negative button */
+        ImGui::SetCursorScreenPos(n0);
+        if (ImGui::InvisibleButton("##confirm_no", ImVec2(bw, btn_h))) {
+            result = 1;
+            done = true;
+        }
+        const bool n_hov = ImGui::IsItemHovered();
+        if (n_hov) focus_yes = false;
+        dl->AddRectFilled(n0, n1,
+                          u32(!focus_yes ? theme.surface_active : (n_hov ? theme.surface_hover : theme.surface)),
+                          btn_h * 0.5f);
+        dl->AddRect(n0, n1,
+                    u32(!focus_yes ? with_alpha(theme.err, 0.85f) : theme.border),
+                    btn_h * 0.5f, 0, !focus_yes ? 1.8f : 1.2f);
+        const ImVec2 ntsz = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, no_lbl.c_str());
+        dl->AddText(font, btn_sz,
+                    ImVec2(n0.x + (bw - ntsz.x) * 0.5f, n0.y + (btn_h - ntsz.y) * 0.5f),
+                    u32(!focus_yes ? theme.text : theme.text_muted), no_lbl.c_str());
+
+        /* Footer keycap legend */
+        const float fy = cmax.y - pad_y * 0.65f - footer_h;
+        dl->AddLine(ImVec2(ix0, fy - 6.0f), ImVec2(ix1, fy - 6.0f),
+                    u32(with_alpha(theme.border, 0.50f)), 1.0f);
+        const float hint_sz = font_size * 0.66f;
+        const float kh = hint_sz * 1.42f;
+        const float ky = fy + (footer_h - kh) * 0.5f;
+        const float ly = fy + (footer_h - hint_sz) * 0.5f;
+        float lx = ix0;
+        auto leg = [&](const char *ktxt, const char *dtxt) {
+            const float kw = std::max(kh, font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, ktxt).x + hint_sz * 0.84f);
+            const ImVec2 dsz = font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, dtxt);
+            if (lx + kw + dsz.x + 20.0f > ix1) return;
+            draw_keycap(dl, font, hint_sz, ImVec2(lx, ky), ktxt, theme);
+            lx += kw + 6.0f;
+            dl->AddText(font, hint_sz, ImVec2(lx, ly), u32(theme.text_muted), dtxt);
+            lx += dsz.x + 14.0f;
+        };
+        leg("Left/Right", "Switch");
+        leg("Y / N", "Quick pick");
+        leg("Enter", "Confirm");
+        leg("Esc", "Cancel");
+
+        ImGui::End();
+        ImGui::Render();
+        SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        SDL_RenderPresent(renderer);
+    }
+    return result;
+}
+
+/* -------------------------------------------------------------------------
+ * Raycast-style Text Input Card (`sdlk input` / `sdlk gum input`)
+ * ------------------------------------------------------------------------- */
+
+static int run_input_mode(const AskConfig &cfg, const AskTheme &theme,
+                          SDL_Window *window, SDL_Renderer *renderer,
+                          ImFont *font, float font_size)
+{
+    std::string value = cfg.initial_value;
+    if ((int)value.size() > cfg.char_limit) {
+        value.resize((size_t)cfg.char_limit);
+    }
+    size_t cursor = value.size();
+
+    SDL_StartTextInput(window);
+    bool done = false;
+    bool confirmed = false;
+    bool cancelled = false;
+
+    const std::string q = sanitize_display_text(cfg.question);
+    const std::string sub = sanitize_display_text(cfg.subtitle);
+    const std::string ph = cfg.placeholder.empty()
+                               ? (cfg.password ? std::string("Enter secret...") : std::string("Type here..."))
+                               : sanitize_display_text(cfg.placeholder);
+
+    while (!done) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_QUIT) {
+                cancelled = true;
+                done = true;
+            } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+                const char *txt = event.text.text;
+                if (txt) {
+                    for (const char *p = txt; *p; ++p) {
+                        const unsigned char ch = (unsigned char)*p;
+                        if (ch >= 32 && ch < 127 && (int)value.size() < cfg.char_limit) {
+                            value.insert(value.begin() + (std::ptrdiff_t)cursor, (char)ch);
+                            ++cursor;
+                        }
+                    }
+                }
+            } else if (event.type == SDL_EVENT_KEY_DOWN) {
+                const SDL_Keycode k = event.key.key;
+                const SDL_Keymod mod = event.key.mod;
+                const bool ctrl = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+
+                if (k == SDLK_ESCAPE) {
+                    cancelled = true;
+                    done = true;
+                } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                    confirmed = true;
+                    done = true;
+                } else if (k == SDLK_BACKSPACE) {
+                    if (cursor > 0) {
+                        value.erase(cursor - 1, 1);
+                        --cursor;
+                    }
+                } else if (k == SDLK_DELETE) {
+                    if (cursor < value.size()) {
+                        value.erase(cursor, 1);
+                    }
+                } else if (k == SDLK_LEFT) {
+                    if (cursor > 0) --cursor;
+                } else if (k == SDLK_RIGHT) {
+                    if (cursor < value.size()) ++cursor;
+                } else if (k == SDLK_HOME || (ctrl && k == SDLK_A)) {
+                    cursor = 0;
+                } else if (k == SDLK_END || (ctrl && k == SDLK_E)) {
+                    cursor = value.size();
+                } else if (ctrl && k == SDLK_U) {
+                    value.erase(0, cursor);
+                    cursor = 0;
+                } else if (ctrl && k == SDLK_W) {
+                    while (cursor > 0 && value[cursor - 1] == ' ') {
+                        value.erase(cursor - 1, 1);
+                        --cursor;
+                    }
+                    while (cursor > 0 && value[cursor - 1] != ' ') {
+                        value.erase(cursor - 1, 1);
+                        --cursor;
+                    }
+                } else if (ctrl && k == SDLK_V) {
+                    char *clip = SDL_GetClipboardText();
+                    if (clip) {
+                        for (const char *p = clip; *p; ++p) {
+                            const unsigned char ch = (unsigned char)*p;
+                            if (ch >= 32 && ch < 127 && (int)value.size() < cfg.char_limit) {
+                                value.insert(value.begin() + (std::ptrdiff_t)cursor, (char)ch);
+                                ++cursor;
+                            }
+                        }
+                        SDL_free(clip);
+                    }
+                }
+            }
+        }
+
+        const float now_sec = (float)SDL_GetTicks() * 0.001f;
+
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        const ImGuiViewport *vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->WorkPos);
+        ImGui::SetNextWindowSize(vp->WorkSize);
+        ImGui::Begin("##input_canvas", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoBackground);
+
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        ImVec2 cmin, cmax;
+        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+
+        const float cw = cmax.x - cmin.x;
+        const float ch = cmax.y - cmin.y;
+        const float pad_x = clampf(cw * 0.045f, 20.0f, 38.0f);
+        const float pad_y = clampf(ch * 0.055f, 18.0f, 30.0f);
+        const float ix0 = cmin.x + pad_x;
+        const float ix1 = cmax.x - pad_x;
+        const float iw = ix1 - ix0;
+
+        const float title_sz = font_size * 1.22f;
+        const float sub_sz = font_size * 0.80f;
+        const float inp_sz = font_size * 1.00f;
+        const float inp_h = std::max(font_size * 2.15f, 56.0f);
+        const float footer_h = std::max(font_size * 1.60f, 44.0f);
+
+        const float stack_h = title_sz + (sub.empty() ? 0.0f : (sub_sz + 8.0f)) + 22.0f + inp_h;
+        float y = cmin.y + std::max(pad_y, (ch - footer_h - pad_y - stack_h) * 0.42f);
+
+        /* Header with accent pill + character count pill */
+        dl->AddRectFilled(ImVec2(ix0, y + title_sz * 0.14f),
+                          ImVec2(ix0 + 4.5f, y + title_sz * 0.90f),
+                          u32(theme.accent), 2.5f);
+
+        const float badge_sz = font_size * 0.66f;
+        char cbuf[32];
+        if (cfg.password) {
+            std::snprintf(cbuf, sizeof(cbuf), "Masked · %zu", value.size());
+        } else {
+            std::snprintf(cbuf, sizeof(cbuf), "%zu / %d", value.size(), cfg.char_limit);
+        }
+        const ImVec2 csz = font->CalcTextSizeA(badge_sz, FLT_MAX, 0.0f, cbuf);
+        const float bw = csz.x + badge_sz * 1.16f;
+        draw_pill_badge(dl, font, badge_sz,
+                        ImVec2(ix1 - bw, y + (title_sz - badge_sz * 1.48f) * 0.5f),
+                        cbuf, theme.surface, theme.border, theme.text_muted);
+
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + 13.0f, y),
+                           std::max(80.0f, iw - bw - 24.0f), u32(theme.text), q);
+        y += title_sz + 6.0f;
+
+        if (!sub.empty()) {
+            draw_text_ellipsis(dl, font, sub_sz, ImVec2(ix0 + 13.0f, y),
+                               iw - 13.0f, u32(theme.text_muted), sub);
+            y += sub_sz + 8.0f;
+        }
+        y += 18.0f;
+
+        /* Luminous glass input well */
+        const ImVec2 ip0(ix0, y);
+        const ImVec2 ip1(ix1, y + inp_h);
+        const float ir = 12.0f;
+        dl->AddRectFilled(ImVec2(ip0.x - 2.0f, ip0.y - 2.0f),
+                          ImVec2(ip1.x + 2.0f, ip1.y + 2.0f),
+                          u32(with_alpha(theme.accent, 0.16f)), ir + 2.0f);
+        dl->AddRectFilled(ip0, ip1, u32(theme.well_bg), ir);
+        dl->AddRect(ip0, ip1, u32(theme.accent), ir, 0, 1.6f);
+
+        const float tx = ip0.x + 18.0f;
+        const float ty = ip0.y + (inp_h - inp_sz) * 0.5f;
+        const float text_max_w = (ip1.x - ip0.x) - 36.0f;
+
+        dl->PushClipRect(ImVec2(ip0.x + 12.0f, ip0.y + 4.0f),
+                         ImVec2(ip1.x - 12.0f, ip1.y - 4.0f), true);
+
+        float caret_x = tx;
+        if (value.empty()) {
+            dl->AddText(font, inp_sz, ImVec2(tx, ty),
+                        u32(with_alpha(theme.text_muted, 0.72f)), ph.c_str());
+        } else if (cfg.password) {
+            /* Crisp glowing vector password dots */
+            const float dot_r = clampf(inp_sz * 0.18f, 4.0f, 6.5f);
+            const float dot_step = dot_r * 3.4f;
+            const float total_w = (float)value.size() * dot_step;
+            const float scroll_x = (total_w > text_max_w) ? (total_w - text_max_w) : 0.0f;
+            const float cy = ip0.y + inp_h * 0.5f;
+            for (size_t i = 0; i < value.size(); ++i) {
+                const float dx = tx + (float)i * dot_step + dot_r - scroll_x;
+                dl->AddCircleFilled(ImVec2(dx, cy), dot_r, u32(theme.text), 16);
+            }
+            caret_x = tx + (float)cursor * dot_step - scroll_x;
+        } else {
+            const ImVec2 before_sz = font->CalcTextSizeA(inp_sz, FLT_MAX, 0.0f,
+                                                         value.c_str(), value.c_str() + cursor);
+            const float scroll_x = (before_sz.x > text_max_w - 10.0f)
+                                       ? (before_sz.x - (text_max_w - 10.0f))
+                                       : 0.0f;
+            dl->AddText(font, inp_sz, ImVec2(tx - scroll_x, ty), u32(theme.text), value.c_str());
+            caret_x = tx + before_sz.x - scroll_x;
+        }
+
+        const float blink = 0.45f + 0.55f * std::sin(now_sec * 6.5f);
+        dl->AddLine(ImVec2(caret_x + 1.0f, ip0.y + inp_h * 0.22f),
+                    ImVec2(caret_x + 1.0f, ip0.y + inp_h * 0.78f),
+                    u32(with_alpha(theme.accent2, blink)), 2.2f);
+        dl->PopClipRect();
+
+        /* Footer: Keycaps (left) + Cancel & Submit CTA (right) */
+        const float fy = cmax.y - pad_y * 0.7f - footer_h;
+        dl->AddLine(ImVec2(ix0, fy - 6.0f), ImVec2(ix1, fy - 6.0f),
+                    u32(with_alpha(theme.border, 0.55f)), 1.0f);
+
+        const float btn_h = footer_h * 0.84f;
+        const float btn_y = fy + (footer_h - btn_h) * 0.5f;
+        const float btn_sz = font_size * 0.82f;
+        const ImVec2 ok_tsz = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, "Submit");
+        const float ok_w = std::max(114.0f, ok_tsz.x + btn_sz * 2.0f);
+        const ImVec2 cn_tsz = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, "Cancel");
+        const float cn_w = std::max(94.0f, cn_tsz.x + btn_sz * 1.7f);
+
+        const ImVec2 ok0(ix1 - ok_w, btn_y);
+        const ImVec2 ok1(ix1, btn_y + btn_h);
+        ImGui::SetCursorScreenPos(ok0);
+        if (ImGui::InvisibleButton("##input_ok", ImVec2(ok_w, btn_h))) {
+            confirmed = true;
+            done = true;
+        }
+        draw_liquid_bar(dl, ok0, ok1, 1.0f, theme.accent, theme.accent2, theme, now_sec, false, false);
+        dl->AddText(font, btn_sz,
+                    ImVec2(ok0.x + (ok_w - ok_tsz.x) * 0.5f, ok0.y + (btn_h - ok_tsz.y) * 0.5f),
+                    u32(theme.accent_text), "Submit");
+
+        const ImVec2 cn0(ok0.x - 10.0f - cn_w, btn_y);
+        const ImVec2 cn1(ok0.x - 10.0f, btn_y + btn_h);
+        ImGui::SetCursorScreenPos(cn0);
+        if (ImGui::InvisibleButton("##input_cancel", ImVec2(cn_w, btn_h))) {
+            cancelled = true;
+            done = true;
+        }
+        const bool cn_hov = ImGui::IsItemHovered();
+        dl->AddRectFilled(cn0, cn1, u32(cn_hov ? theme.surface_hover : theme.surface), btn_h * 0.5f);
+        dl->AddRect(cn0, cn1, u32(cn_hov ? theme.accent : theme.border), btn_h * 0.5f, 0, 1.0f);
+        dl->AddText(font, btn_sz,
+                    ImVec2(cn0.x + (cn_w - cn_tsz.x) * 0.5f, cn0.y + (btn_h - cn_tsz.y) * 0.5f),
+                    u32(cn_hov ? theme.text : theme.text_muted), "Cancel");
+
+        const float hint_sz = font_size * 0.66f;
+        const float kh = hint_sz * 1.42f;
+        const float ky = fy + (footer_h - kh) * 0.5f;
+        const float ly = fy + (footer_h - hint_sz) * 0.5f;
+        float lx = ix0;
+        auto leg = [&](const char *ktxt, const char *dtxt) {
+            const float kw = std::max(kh, font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, ktxt).x + hint_sz * 0.84f);
+            const ImVec2 dsz = font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, dtxt);
+            if (lx + kw + dsz.x + 20.0f > cn0.x - 12.0f) return;
+            draw_keycap(dl, font, hint_sz, ImVec2(lx, ky), ktxt, theme);
+            lx += kw + 6.0f;
+            dl->AddText(font, hint_sz, ImVec2(lx, ly), u32(theme.text_muted), dtxt);
+            lx += dsz.x + 14.0f;
+        };
+        leg("Enter", "Submit");
+        leg("Ctrl+V", "Paste");
+        leg("Esc", "Cancel");
+
+        ImGui::End();
+        ImGui::Render();
+        SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        SDL_RenderPresent(renderer);
+    }
+
+    SDL_StopTextInput(window);
+    if (cancelled || !confirmed) {
+        return kExitCancel;
+    }
+    return write_text_result(cfg, value);
+}
+
+/* -------------------------------------------------------------------------
+ * Tactile Liquid-Gradient Slider Card (`sdlk slider`)
+ * ------------------------------------------------------------------------- */
+
+static std::string format_slider_val(double v, double step)
+{
+    char buf[48];
+    const double frac = std::fabs(step - std::round(step));
+    if (frac < 1e-6) {
+        std::snprintf(buf, sizeof(buf), "%.0f", std::round(v));
+    } else if (step >= 0.099) {
+        std::snprintf(buf, sizeof(buf), "%.1f", v);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.2f", v);
+    }
+    return buf;
+}
+
+static int run_slider_mode(const AskConfig &cfg, const AskTheme &theme,
+                           SDL_Window *window, SDL_Renderer *renderer,
+                           ImFont *font, float font_size)
+{
+    (void)window;
+    const double vmin = cfg.slider_min;
+    const double vmax = cfg.slider_max;
+    const double vstep = cfg.slider_step;
+    double val = cfg.slider_val;
+    float disp_frac = (float)((val - vmin) / (vmax - vmin));
+    Uint64 last_tick_ms = SDL_GetTicks();
+    bool dragging = false;
+    bool done = false;
+    bool confirmed = false;
+    bool cancelled = false;
+
+    auto snap_val = [&](double raw) -> double {
+        if (raw < vmin) raw = vmin;
+        if (raw > vmax) raw = vmax;
+        const double steps = std::round((raw - vmin) / vstep);
+        double snapped = vmin + steps * vstep;
+        if (snapped < vmin) snapped = vmin;
+        if (snapped > vmax) snapped = vmax;
+        return snapped;
+    };
+    val = snap_val(val);
+
+    const std::string q = sanitize_display_text(cfg.question);
+    const std::string sub = sanitize_display_text(cfg.subtitle);
+    const std::string unit = sanitize_display_text(cfg.unit);
+
+    while (!done) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_QUIT) {
+                cancelled = true;
+                done = true;
+            } else if (event.type == SDL_EVENT_KEY_DOWN) {
+                const SDL_Keycode k = event.key.key;
+                const bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+                const double delta = vstep * (shift ? 10.0 : 1.0);
+                if (k == SDLK_ESCAPE) {
+                    cancelled = true;
+                    done = true;
+                } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                    confirmed = true;
+                    done = true;
+                } else if (k == SDLK_LEFT || k == SDLK_H || k == SDLK_DOWN) {
+                    val = snap_val(val - delta);
+                } else if (k == SDLK_RIGHT || k == SDLK_L || k == SDLK_UP) {
+                    val = snap_val(val + delta);
+                } else if (k == SDLK_HOME) {
+                    val = vmin;
+                } else if (k == SDLK_END) {
+                    val = vmax;
+                }
+            }
+        }
+
+        const Uint64 now_ms = SDL_GetTicks();
+        const float dt = clampf((float)(now_ms - last_tick_ms) / 1000.0f, 0.001f, 0.1f);
+        last_tick_ms = now_ms;
+        const float now_sec = (float)now_ms * 0.001f;
+
+        const float target_frac = clampf((float)((val - vmin) / (vmax - vmin)), 0.0f, 1.0f);
+        disp_frac += (target_frac - disp_frac) * (1.0f - std::exp(-22.0f * dt));
+
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        const ImGuiViewport *vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->WorkPos);
+        ImGui::SetNextWindowSize(vp->WorkSize);
+        ImGui::Begin("##slider_canvas", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoBackground);
+
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        ImVec2 cmin, cmax;
+        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+
+        const float cw = cmax.x - cmin.x;
+        const float ch = cmax.y - cmin.y;
+        const float pad_x = clampf(cw * 0.045f, 20.0f, 38.0f);
+        const float pad_y = clampf(ch * 0.055f, 18.0f, 30.0f);
+        const float ix0 = cmin.x + pad_x;
+        const float ix1 = cmax.x - pad_x;
+        const float iw = ix1 - ix0;
+
+        const float title_sz = font_size * 1.20f;
+        const float sub_sz = font_size * 0.78f;
+        const float val_sz = font_size * 1.85f;
+        const float track_h = clampf(font_size * 0.62f, 14.0f, 22.0f);
+        const float tick_sz = font_size * 0.70f;
+        const float footer_h = std::max(font_size * 1.60f, 44.0f);
+
+        const float stack_h = title_sz + (sub.empty() ? 0.0f : (sub_sz + 8.0f)) + 34.0f + track_h + 16.0f + tick_sz;
+        float y = cmin.y + std::max(pad_y, (ch - footer_h - pad_y - stack_h) * 0.42f);
+
+        /* Hero title (left) + large tabular readout (right) */
+        const std::string vtxt = format_slider_val(val, vstep) + unit;
+        const ImVec2 vsz = font->CalcTextSizeA(val_sz, FLT_MAX, 0.0f, vtxt.c_str());
+        dl->AddText(font, val_sz, ImVec2(ix1 - vsz.x, y - (val_sz - title_sz) * 0.30f),
+                    u32(theme.heading), vtxt.c_str());
+
+        dl->AddRectFilled(ImVec2(ix0, y + title_sz * 0.14f),
+                          ImVec2(ix0 + 4.5f, y + title_sz * 0.90f),
+                          u32(theme.accent), 2.5f);
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + 13.0f, y),
+                           std::max(80.0f, iw - vsz.x - 28.0f), u32(theme.text), q);
+        y += title_sz + 6.0f;
+
+        if (!sub.empty()) {
+            draw_text_ellipsis(dl, font, sub_sz, ImVec2(ix0 + 13.0f, y),
+                               std::max(80.0f, iw - vsz.x - 28.0f), u32(theme.text_muted), sub);
+            y += sub_sz + 8.0f;
+        }
+        y += 28.0f;
+
+        /* Interactive track hit area */
+        const float hit_pad = 16.0f;
+        const ImVec2 tr0(ix0, y);
+        const ImVec2 tr1(ix1, y + track_h);
+        ImGui::SetCursorScreenPos(ImVec2(tr0.x, tr0.y - hit_pad));
+        ImGui::InvisibleButton("##slider_track", ImVec2(iw, track_h + hit_pad * 2.0f));
+        if (ImGui::IsItemActive() || (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+            dragging = true;
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            dragging = false;
+        }
+        if (dragging) {
+            const float mx = ImGui::GetIO().MousePos.x;
+            const float f = clampf((mx - tr0.x) / std::max(1.0f, iw), 0.0f, 1.0f);
+            val = snap_val(vmin + (double)f * (vmax - vmin));
+        }
+
+        draw_liquid_bar(dl, tr0, tr1, disp_frac, theme.accent, theme.accent2, theme, now_sec, false, true);
+
+        /* Glowing tactile circular thumb */
+        const float thumb_r = track_h * 0.85f;
+        const float thumb_x = tr0.x + disp_frac * iw;
+        const float thumb_y = (tr0.y + tr1.y) * 0.5f;
+        dl->AddCircleFilled(ImVec2(thumb_x, thumb_y), thumb_r * 1.55f,
+                            u32(with_alpha(theme.accent2, dragging ? 0.34f : 0.20f)), 32);
+        dl->AddCircleFilled(ImVec2(thumb_x, thumb_y), thumb_r,
+                            u32(theme.is_light ? rgb_hex(0xFFFFFF) : rgb_hex(0xF5F8FF)), 32);
+        dl->AddCircle(ImVec2(thumb_x, thumb_y), thumb_r, u32(theme.accent), 32, 2.4f);
+
+        /* Min / Mid / Max tick labels */
+        const float ty = tr1.y + 14.0f;
+        const std::string min_s = format_slider_val(vmin, vstep) + unit;
+        const std::string mid_s = format_slider_val((vmin + vmax) * 0.5, vstep) + unit;
+        const std::string max_s = format_slider_val(vmax, vstep) + unit;
+        const ImVec2 midsz = font->CalcTextSizeA(tick_sz, FLT_MAX, 0.0f, mid_s.c_str());
+        const ImVec2 maxsz = font->CalcTextSizeA(tick_sz, FLT_MAX, 0.0f, max_s.c_str());
+        dl->AddText(font, tick_sz, ImVec2(ix0, ty), u32(theme.text_muted), min_s.c_str());
+        dl->AddText(font, tick_sz, ImVec2(ix0 + (iw - midsz.x) * 0.5f, ty),
+                    u32(with_alpha(theme.text_muted, 0.72f)), mid_s.c_str());
+        dl->AddText(font, tick_sz, ImVec2(ix1 - maxsz.x, ty), u32(theme.text_muted), max_s.c_str());
+
+        /* Footer */
+        const float fy = cmax.y - pad_y * 0.7f - footer_h;
+        dl->AddLine(ImVec2(ix0, fy - 6.0f), ImVec2(ix1, fy - 6.0f),
+                    u32(with_alpha(theme.border, 0.55f)), 1.0f);
+
+        const float btn_h = footer_h * 0.84f;
+        const float btn_y = fy + (footer_h - btn_h) * 0.5f;
+        const float btn_sz = font_size * 0.82f;
+        const ImVec2 ok_tsz = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, "Confirm");
+        const float ok_w = std::max(114.0f, ok_tsz.x + btn_sz * 2.0f);
+        const ImVec2 cn_tsz = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, "Cancel");
+        const float cn_w = std::max(94.0f, cn_tsz.x + btn_sz * 1.7f);
+
+        const ImVec2 ok0(ix1 - ok_w, btn_y);
+        const ImVec2 ok1(ix1, btn_y + btn_h);
+        ImGui::SetCursorScreenPos(ok0);
+        if (ImGui::InvisibleButton("##slider_ok", ImVec2(ok_w, btn_h))) {
+            confirmed = true;
+            done = true;
+        }
+        draw_liquid_bar(dl, ok0, ok1, 1.0f, theme.accent, theme.accent2, theme, now_sec, false, false);
+        dl->AddText(font, btn_sz,
+                    ImVec2(ok0.x + (ok_w - ok_tsz.x) * 0.5f, ok0.y + (btn_h - ok_tsz.y) * 0.5f),
+                    u32(theme.accent_text), "Confirm");
+
+        const ImVec2 cn0(ok0.x - 10.0f - cn_w, btn_y);
+        const ImVec2 cn1(ok0.x - 10.0f, btn_y + btn_h);
+        ImGui::SetCursorScreenPos(cn0);
+        if (ImGui::InvisibleButton("##slider_cancel", ImVec2(cn_w, btn_h))) {
+            cancelled = true;
+            done = true;
+        }
+        const bool cn_hov = ImGui::IsItemHovered();
+        dl->AddRectFilled(cn0, cn1, u32(cn_hov ? theme.surface_hover : theme.surface), btn_h * 0.5f);
+        dl->AddRect(cn0, cn1, u32(cn_hov ? theme.accent : theme.border), btn_h * 0.5f, 0, 1.0f);
+        dl->AddText(font, btn_sz,
+                    ImVec2(cn0.x + (cn_w - cn_tsz.x) * 0.5f, cn0.y + (btn_h - cn_tsz.y) * 0.5f),
+                    u32(cn_hov ? theme.text : theme.text_muted), "Cancel");
+
+        const float hint_sz = font_size * 0.66f;
+        const float kh = hint_sz * 1.42f;
+        const float ky = fy + (footer_h - kh) * 0.5f;
+        const float ly = fy + (footer_h - hint_sz) * 0.5f;
+        float lx = ix0;
+        auto leg = [&](const char *ktxt, const char *dtxt) {
+            const float kw = std::max(kh, font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, ktxt).x + hint_sz * 0.84f);
+            const ImVec2 dsz = font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, dtxt);
+            if (lx + kw + dsz.x + 20.0f > cn0.x - 12.0f) return;
+            draw_keycap(dl, font, hint_sz, ImVec2(lx, ky), ktxt, theme);
+            lx += kw + 6.0f;
+            dl->AddText(font, hint_sz, ImVec2(lx, ly), u32(theme.text_muted), dtxt);
+            lx += dsz.x + 14.0f;
+        };
+        leg("Left/Right", "Adjust");
+        leg("Shift", "10x");
+        leg("Enter", "Confirm");
+        leg("Esc", "Cancel");
+
+        ImGui::End();
+        ImGui::Render();
+        SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        SDL_RenderPresent(renderer);
+    }
+
+    if (cancelled || !confirmed) {
+        return kExitCancel;
+    }
+    return write_text_result(cfg, format_slider_val(val, vstep));
+}
+
 } /* namespace */
 
 int main(int argc, char **argv)
@@ -2943,9 +3870,25 @@ int main(int argc, char **argv)
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
-    const int rc = cfg.progress
-                       ? run_progress_mode(cfg, theme, window, renderer, font, font_size)
-                       : run_ask_mode(cfg, theme, window, renderer, font, font_size);
+    int rc = kExitCancel;
+    switch (cfg.mode) {
+    case CardMode::Progress:
+        rc = run_progress_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Confirm:
+        rc = run_confirm_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Input:
+        rc = run_input_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Slider:
+        rc = run_slider_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Ask:
+    default:
+        rc = run_ask_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    }
 
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();

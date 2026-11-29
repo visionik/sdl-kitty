@@ -150,6 +150,10 @@ is_interactive_tty() {
   [ -t 1 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ "${TERM:-}" != "dumb" ]
 }
 
+has_controlling_tty() {
+  [ -r /dev/tty ] && [ -w /dev/tty ] && [ "${TERM:-}" != "dumb" ] && ( : </dev/tty ) 2>/dev/null
+}
+
 # Send an escape query to /dev/tty and read reply up to DA1 ('c') or timeout.
 # Note: called inside $(...), where stdout is a pipe, so check /dev/tty directly.
 tty_query() {
@@ -302,7 +306,8 @@ run_imgui_ask() {
     case "$a" in
       --multi|-m) multi=1 ;;
       --preview) has_preview=1 ;;
-      --out|-o|--font-size|--theme|--subtitle) skip_next=1 ;;
+      --print|--filter) ;;
+      --out|-o|--font-size|--theme|--subtitle|--placeholder|--limit|--selected) skip_next=1 ;;
       --tab)
         has_tabs=1
         [ "$cur_tab_n" -gt "$max_tab_n" ] && max_tab_n="$cur_tab_n"
@@ -491,6 +496,85 @@ can_use_gui_prompt() {
   [ -x "${DEMOS_DIR}/sdl_kitty_ask" ] &&
   is_interactive_tty &&
   probe_kitty_graphics
+}
+
+can_use_gui_widget() {
+  [ -z "${SDLK_NO_GUI_PROMPT:-}" ] &&
+  [ -x "${DEMOS_DIR}/sdl_kitty_ask" ] &&
+  has_controlling_tty &&
+  probe_kitty_graphics
+}
+
+# Locate real upstream `gum` on PATH (skipping any shim that resolves to this sdlk script)
+find_real_gum() {
+  local self_real="" cand="" cand_real="" dir=""
+  self_real="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+  local IFS=":"
+  for dir in $PATH; do
+    [ -n "$dir" ] || continue
+    cand="${dir}/gum"
+    [ -x "$cand" ] && [ ! -d "$cand" ] || continue
+    cand_real="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+    [ "$cand_real" = "$self_real" ] && continue
+    printf '%s' "$cand"
+    return 0
+  done
+  return 1
+}
+
+# Compact centered glass modal card runner (for --confirm, --input, --slider)
+run_imgui_card() {
+  local bin="${DEMOS_DIR}/sdl_kitty_ask"
+  [ -x "$bin" ] || return 200
+  local mode_hint="$1"
+  shift
+
+  local cols=80 rows=24 sz=""
+  sz="$(stty size </dev/tty 2>/dev/null || true)"
+  if [ -n "$sz" ]; then
+    rows="${sz%% *}"
+    cols="${sz##* }"
+  fi
+
+  local vp_w="${SDL_KITTY_VIEWPORT_W:-76}"
+  local vp_h="${SDL_KITTY_VIEWPORT_H:-14}"
+  [ "$vp_w" -gt $((cols - 4)) ] && vp_w=$((cols - 4))
+  [ "$vp_w" -lt 44 ] && vp_w=44
+  [ "$vp_h" -gt $((rows - 4)) ] && vp_h=$((rows - 4))
+  [ "$vp_h" -lt 11 ] && vp_h=11
+
+  local vp_col="${SDL_KITTY_VIEWPORT_COL:-$(( (cols - vp_w) / 2 + 1 ))}"
+  local vp_row="${SDL_KITTY_VIEWPORT_ROW:-$(( (rows - vp_h) / 3 + 1 ))}"
+  [ "$vp_col" -lt 1 ] && vp_col=1
+  [ "$vp_row" -lt 2 ] && vp_row=2
+
+  local fb_w=$((vp_w * 16))
+  local fb_h=$((vp_h * 32))
+  [ "$fb_w" -gt 1280 ] && fb_w=1280
+  [ "$fb_h" -gt 520 ] && fb_h=520
+  [ "$fb_w" -lt 640 ] && fb_w=640
+  [ "$fb_h" -lt 340 ] && fb_h=340
+
+  local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
+  export_sdl_env
+  {
+    printf '\033[2J\033[H\033[?25l'
+    printf '\033[1;1H\033[1m sdlk \033[0m  %s  (Esc=cancel)' "$mode_hint"
+    printf '\033[H'
+  } >/dev/tty 2>/dev/null || true
+
+  : >"$err_log"
+  local rc=0
+  SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
+  SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
+  SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-${vp_col},${vp_row},${vp_w},${vp_h}}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
+    "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
+  printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  return "$rc"
 }
 
 UI_RESULT=255
@@ -1562,11 +1646,14 @@ EOF
 cmd_ask() {
   if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk ask [--multi|-m] [--out FILE] [--subtitle TEXT] [--preview] [--theme NAME] "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
+Usage: sdlk ask [--multi|-m] [--limit N] [--filter] [--print] [--out FILE]
+                [--subtitle TEXT] [--placeholder TEXT] [--preview] [--theme NAME]
+                "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
 
 Render a Retina pixel-GUI picker card (optionally tabbed, fuzzy-searchable, with live image previews) inside your terminal.
   Rich options:    "Label|Subtitle" or "Label|Subtitle|/path/to/preview.png"
-  With --out FILE: writes selected 0-based indices (one per line) to FILE; exit 0 (OK) or 255 (cancel).
+  With --print:    writes selected option label(s) to stdout (safe inside $(...)); exit 0 or 255 (cancel).
+  With --out FILE: writes selected 0-based indices (or labels with --print) to FILE; exit 0 (OK) or 255 (cancel).
   Without --out:   single-select exit 0..n-1 (max 16); --multi exit bitmask 0..127 (max 7); cancel 255.
 EOF
     return 0
@@ -1575,7 +1662,463 @@ EOF
     err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
     return 2
   fi
+  local want_print=0 has_out=0 a
+  for a in "$@"; do
+    case "$a" in
+      --print)  want_print=1 ;;
+      --out|-o) has_out=1 ;;
+    esac
+  done
+  if [ "$want_print" -eq 1 ] && [ "$has_out" -eq 0 ]; then
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-ask)"
+    run_imgui_ask --out "$out_file" "$@" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      cat "$out_file"
+    fi
+    rm -f "$out_file"
+    return "$rc"
+  fi
   run_imgui_ask "$@"
+}
+
+# ---------------------------------------------------------------------------
+# sdlk confirm / input / slider / spin — standalone Retina shell widgets
+# ---------------------------------------------------------------------------
+cmd_confirm() {
+  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    cat <<'EOF'
+Usage: sdlk confirm [--affirmative YES] [--negative NO] [--default-no] [--subtitle TEXT] [--theme NAME] ["Question?"]
+
+Render a Retina glassmorphic Yes/No modal card inside your terminal.
+Exit status: 0 = affirmative, 1 = negative, 255 = cancel/Esc.
+EOF
+    return 0
+  fi
+  if can_use_gui_widget; then
+    run_imgui_card "confirm" --confirm "$@"
+    return $?
+  fi
+  # Plain-TTY fallback
+  local q="Are you sure?" def_yes=1 a
+  local skip=0
+  for a in "$@"; do
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    case "$a" in
+      --default-no) def_yes=0 ;;
+      --default-yes) def_yes=1 ;;
+      --affirmative|--negative|--subtitle|--theme|--font-size) skip=1 ;;
+      -*) ;;
+      *) q="$a" ;;
+    esac
+  done
+  local hint="[Y/n]"
+  [ "$def_yes" -eq 0 ] && hint="[y/N]"
+  printf '%s %s ' "$q" "$hint" >/dev/tty
+  local ans=""
+  if ! IFS= read -r ans </dev/tty; then return 255; fi
+  case "$ans" in
+    y|Y|yes|YES) return 0 ;;
+    n|N|no|NO)   return 1 ;;
+    "")          [ "$def_yes" -eq 1 ] && return 0 || return 1 ;;
+    *)           return 1 ;;
+  esac
+}
+
+cmd_input() {
+  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    cat <<'EOF'
+Usage: sdlk input [--placeholder TEXT] [--value TEXT] [--password] [--char-limit N] [--subtitle TEXT] [--theme NAME] ["Prompt"]
+
+Render a Retina Raycast-style text input card and print the entered value to stdout.
+Exit status: 0 on submit, 255 on cancel/Esc.
+EOF
+    return 0
+  fi
+  if can_use_gui_widget; then
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-input)"
+    run_imgui_card "input" --input --out "$out_file" "$@" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      cat "$out_file"
+    fi
+    rm -f "$out_file"
+    return "$rc"
+  fi
+  # Plain-TTY fallback
+  local prompt="Enter a value" password=0 a skip=0
+  for a in "$@"; do
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    case "$a" in
+      --password) password=1 ;;
+      --placeholder|--value|--char-limit|--subtitle|--theme|--font-size|--out|-o) skip=1 ;;
+      -*) ;;
+      *) prompt="$a" ;;
+    esac
+  done
+  printf '%s: ' "$prompt" >/dev/tty
+  local val=""
+  if [ "$password" -eq 1 ]; then
+    stty -echo </dev/tty 2>/dev/null || true
+    IFS= read -r val </dev/tty || { stty echo </dev/tty 2>/dev/null || true; return 255; }
+    stty echo </dev/tty 2>/dev/null || true
+    printf '\n' >/dev/tty
+  else
+    IFS= read -r val </dev/tty || return 255
+  fi
+  printf '%s\n' "$val"
+}
+
+cmd_slider() {
+  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    cat <<'EOF'
+Usage: sdlk slider [--min N] [--max N] [--step N] [--value N] [--unit TEXT] [--subtitle TEXT] [--theme NAME] ["Prompt"]
+
+Render a Retina tactile liquid-gradient slider card and print the chosen number to stdout.
+Exit status: 0 on confirm, 255 on cancel/Esc.
+EOF
+    return 0
+  fi
+  if can_use_gui_widget; then
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-slider)"
+    run_imgui_card "slider" --slider --out "$out_file" "$@" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      cat "$out_file"
+    fi
+    rm -f "$out_file"
+    return "$rc"
+  fi
+  # Plain-TTY fallback
+  local prompt="Value" val=""
+  printf '%s: ' "$prompt" >/dev/tty
+  IFS= read -r val </dev/tty || return 255
+  printf '%s\n' "$val"
+}
+
+cmd_spin() {
+  local title="Working..." subtitle="" theme="" show_output=0 show_error=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk spin [--title TEXT] [--subtitle TEXT] [--show-output] [--show-error] [--theme NAME] -- <command...>
+
+Run <command...> behind a Retina glassmorphic spinner card (indeterminate comet bar + live elapsed timer).
+Exits with <command...>'s exit status.
+EOF
+        return 0
+        ;;
+      --title)       title="${2:-Working...}"; shift 2 ;;
+      --title=*)     title="${1#--title=}"; shift ;;
+      --subtitle)    subtitle="${2:-}"; shift 2 ;;
+      --subtitle=*)  subtitle="${1#--subtitle=}"; shift ;;
+      --theme)       theme="${2:-}"; shift 2 ;;
+      --theme=*)     theme="${1#--theme=}"; shift ;;
+      --show-output) show_output=1; shift ;;
+      --show-error)  show_error=1; shift ;;
+      --spinner)     shift 2 ;;
+      --spinner=*)   shift ;;
+      --)            shift; break ;;
+      *)             break ;;
+    esac
+  done
+  if [ $# -lt 1 ]; then
+    err "Usage: sdlk spin [--title TEXT] [--show-output] -- <command...>"
+    return 2
+  fi
+
+  if ! can_use_gui_widget; then
+    if [ "$show_output" -eq 1 ]; then
+      "$@"
+      return $?
+    fi
+    local out_tmp rc=0
+    out_tmp="$(mktemp 2>/dev/null || mktemp -t sdlk-spin-out)"
+    "$@" >"$out_tmp" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$show_error" -eq 1 ]; then
+      cat "$out_tmp" >&2
+    fi
+    rm -f "$out_tmp"
+    return "$rc"
+  fi
+
+  local tmpdir out_tmp rc_file
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/sdlk-spin.XXXXXX")"
+  out_tmp="${tmpdir}/out"
+  rc_file="${tmpdir}/rc"
+
+  local extra=()
+  [ -n "$subtitle" ] && extra+=(--subtitle "$subtitle")
+  [ -n "$theme" ] && extra+=(--theme "$theme")
+
+  {
+    printf '0 %s\n' "$title"
+    local line
+    ( "$@" >"$out_tmp" 2>&1; echo $? >"$rc_file" ) &
+    local cmd_pid=$!
+    if [ "$show_output" -eq 1 ]; then
+      local seen=0 total_l=0
+      while kill -0 "$cmd_pid" 2>/dev/null; do
+        if [ -f "$out_tmp" ]; then
+          total_l="$(wc -l < "$out_tmp" | tr -d ' ')"
+          if [ "$total_l" -gt "$seen" ]; then
+            sed -n "$((seen + 1)),${total_l}p" "$out_tmp" | while IFS= read -r line; do
+              printf 'log → %s\n' "$line"
+            done
+            seen="$total_l"
+          fi
+        fi
+        sleep 0.08
+      done
+      if [ -f "$out_tmp" ]; then
+        total_l="$(wc -l < "$out_tmp" | tr -d ' ')"
+        if [ "$total_l" -gt "$seen" ]; then
+          sed -n "$((seen + 1)),${total_l}p" "$out_tmp" | while IFS= read -r line; do
+            printf 'log → %s\n' "$line"
+          done
+        fi
+      fi
+    else
+      wait "$cmd_pid" 2>/dev/null || true
+    fi
+    wait "$cmd_pid" 2>/dev/null || true
+    local crc=0
+    [ -f "$rc_file" ] && crc="$(cat "$rc_file" 2>/dev/null || echo 0)"
+    if [ "$crc" -eq 0 ]; then
+      printf 'done Done\n'
+    else
+      printf 'error Command failed (exit %d)\n' "$crc"
+    fi
+  } | run_imgui_progress --indeterminate --auto-close 250 ${extra[@]+"${extra[@]}"} "$title" || true
+
+  local final_rc=0
+  [ -f "$rc_file" ] && final_rc="$(cat "$rc_file" 2>/dev/null || echo 0)"
+  if [ "$show_output" -eq 1 ] && [ -f "$out_tmp" ]; then
+    cat "$out_tmp"
+  elif [ "$final_rc" -ne 0 ] && [ "$show_error" -eq 1 ] && [ -f "$out_tmp" ]; then
+    cat "$out_tmp" >&2
+  fi
+  rm -rf "$tmpdir"
+  return "$final_rc"
+}
+
+# ---------------------------------------------------------------------------
+# sdlk gum — Zero-fork drop-in Retina upgrade for Charm's `gum`
+#   alias gum='sdlk gum'
+# Automatically falls back to real `gum` (or built-in TTY) on non-Kitty hosts
+# or for subcommands not rendered natively (style, table, format, pager...).
+# ---------------------------------------------------------------------------
+cmd_gum() {
+  if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    cat <<'EOF'
+Usage: sdlk gum <choose|filter|confirm|input|spin|...> [args...]
+
+Drop-in Retina pixel-GUI upgrade for Charm's `gum` on Kitty-graphics terminals.
+Add `alias gum='sdlk gum'` to your shell to upgrade existing gum scripts automatically:
+  choose   Glass picker card (supports piped stdin, --limit/--no-limit, --header, plus Label|Sub|img.png)
+  filter   Glass picker card with instant '/' fuzzy search open (--placeholder, piped stdin)
+  confirm  Glass Yes/No modal (--affirmative, --negative, --default)
+  input    Raycast-style text input (--placeholder, --value, --password, --header, --char-limit)
+  spin     Glass indeterminate spinner card (--title, --show-output, -- <cmd...>)
+
+Unsupported gum subcommands (style, table, format, pager, write...) and non-Kitty
+terminals transparently fall back to real `gum` if installed (or built-in TTY prompts).
+EOF
+    return 0
+  fi
+
+  local sub="$1"
+  shift
+
+  # Subcommands we upgrade natively when Kitty graphics are available
+  case "$sub" in
+    choose|filter|confirm|input|spin)
+      if ! can_use_gui_widget; then
+        local real_gum=""
+        if real_gum="$(find_real_gum)"; then
+          exec "$real_gum" "$sub" "$@"
+        fi
+        # No real gum installed either: fall through to clean built-in TTY handlers
+      fi
+      ;;
+    *)
+      local real_gum=""
+      if real_gum="$(find_real_gum)"; then
+        exec "$real_gum" "$sub" "$@"
+      fi
+      err "gum subcommand '${sub}' requires upstream gum on PATH (brew install gum)"
+      return 127
+      ;;
+  esac
+
+  case "$sub" in
+    choose|filter)
+      local is_filter=0
+      [ "$sub" = "filter" ] && is_filter=1
+      local header="" subtitle="" placeholder="" theme="" multi=0 limit=0 preview=0
+      local selected_args=() items=()
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --header)          header="${2:-}"; shift 2 ;;
+          --header=*)        header="${1#--header=}"; shift ;;
+          --subtitle)        subtitle="${2:-}"; shift 2 ;;
+          --subtitle=*)      subtitle="${1#--subtitle=}"; shift ;;
+          --placeholder)     placeholder="${2:-}"; shift 2 ;;
+          --placeholder=*)   placeholder="${1#--placeholder=}"; shift ;;
+          --theme)           theme="${2:-}"; shift 2 ;;
+          --theme=*)         theme="${1#--theme=}"; shift ;;
+          --no-limit)        multi=1; limit=0; shift ;;
+          --limit)           limit="${2:-1}"; [ "$limit" -ne 1 ] && multi=1; shift 2 ;;
+          --limit=*)         limit="${1#--limit=}"; [ "$limit" -ne 1 ] && multi=1; shift ;;
+          --selected)        selected_args+=(--selected "${2:-}"); shift 2 ;;
+          --selected=*)      selected_args+=(--selected "${1#--selected=}"); shift ;;
+          --preview)         preview=1; shift ;;
+          --tab)             items+=(--tab "${2:-}"); shift 2 ;;
+          --ordered|--fuzzy|--no-fuzzy|--strict|--no-strict|--reverse|--select-if-one|--show-help|--no-show-help) shift ;;
+          --height|--cursor|--cursor-prefix|--selected-prefix|--unselected-prefix|--indicator|--prompt|--value|--input-delimiter|--output-delimiter|--timeout) shift 2 ;;
+          --height=*|--cursor=*|--cursor-prefix=*|--selected-prefix=*|--unselected-prefix=*|--indicator=*|--prompt=*|--value=*|--input-delimiter=*|--output-delimiter=*|--timeout=*|--*.foreground*|--*.background*|--*.bold*|--*.italic*|--*.underline*) shift ;;
+          --)                shift; while [ $# -gt 0 ]; do items+=("$1"); shift; done ;;
+          -*)                shift ;;
+          *)                 items+=("$1"); shift ;;
+        esac
+      done
+      # Read choices from piped stdin if no positional options were passed
+      if [ "${#items[@]}" -eq 0 ] && [ ! -t 0 ]; then
+        local line
+        while IFS= read -r line; do
+          [ -n "$line" ] && items+=("$line")
+        done
+      fi
+      if [ "${#items[@]}" -eq 0 ]; then
+        return 1
+      fi
+      [ -z "$header" ] && header="$( [ "$is_filter" -eq 1 ] && echo "Filter" || echo "Choose" )"
+
+      if can_use_gui_widget; then
+        local args=(--print)
+        [ "$multi" -eq 1 ] && args+=(--multi)
+        [ "$limit" -gt 1 ] && args+=(--limit "$limit")
+        [ "$is_filter" -eq 1 ] && args+=(--filter)
+        [ "$preview" -eq 1 ] && args+=(--preview)
+        [ -n "$subtitle" ] && args+=(--subtitle "$subtitle")
+        [ -n "$placeholder" ] && args+=(--placeholder "$placeholder")
+        [ -n "$theme" ] && args+=(--theme "$theme")
+        [ "${#selected_args[@]}" -gt 0 ] && args+=("${selected_args[@]}")
+        local out_file rc=0
+        out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-gum)"
+        run_imgui_ask --out "$out_file" "${args[@]}" "$header" "${items[@]}" || rc=$?
+        if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+          cat "$out_file"
+        fi
+        rm -f "$out_file"
+        [ "$rc" -eq 255 ] && return 130
+        return "$rc"
+      fi
+
+      # Built-in plain-TTY fallback (no Kitty graphics & no upstream gum)
+      local i=1 opt lbl
+      printf '%s\n' "$header" >/dev/tty
+      for opt in "${items[@]}"; do
+        [ "$opt" = "--tab" ] && continue
+        lbl="${opt%%|*}"
+        printf '  %2d) %s\n' "$i" "$lbl" >/dev/tty
+        i=$((i + 1))
+      done
+      printf 'Choice [1-%d]: ' "$((i - 1))" >/dev/tty
+      local ans=""
+      IFS= read -r ans </dev/tty || return 130
+      case "$ans" in
+        ''|*[!0-9]*) return 130 ;;
+        *)
+          local idx=$((ans - 1))
+          if [ "$idx" -ge 0 ] && [ "$idx" -lt "${#items[@]}" ]; then
+            printf '%s\n' "${items[$idx]%%|*}"
+            return 0
+          fi
+          return 130
+          ;;
+      esac
+      ;;
+
+    confirm)
+      local prompt="Are you sure?" aff="Yes" neg="No" def_yes=1 subtitle="" theme=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --affirmative)   aff="${2:-Yes}"; shift 2 ;;
+          --affirmative=*) aff="${1#--affirmative=}"; shift ;;
+          --negative)      neg="${2:-No}"; shift 2 ;;
+          --negative=*)    neg="${1#--negative=}"; shift ;;
+          --default)       def_yes=1; shift ;;
+          --default=false|--default=no|--default=0) def_yes=0; shift ;;
+          --default=true|--default=yes|--default=1) def_yes=1; shift ;;
+          --no-default)    def_yes=0; shift ;;
+          --subtitle)      subtitle="${2:-}"; shift 2 ;;
+          --subtitle=*)    subtitle="${1#--subtitle=}"; shift ;;
+          --theme)         theme="${2:-}"; shift 2 ;;
+          --theme=*)       theme="${1#--theme=}"; shift ;;
+          --timeout)       shift 2 ;;
+          --timeout=*|--show-help|--no-show-help|--*.foreground*|--*.background*) shift ;;
+          -*)              shift ;;
+          *)               prompt="$1"; shift ;;
+        esac
+      done
+      local cargs=(--affirmative "$aff" --negative "$neg")
+      [ "$def_yes" -eq 0 ] && cargs+=(--default-no)
+      [ -n "$subtitle" ] && cargs+=(--subtitle "$subtitle")
+      [ -n "$theme" ] && cargs+=(--theme "$theme")
+      local rc=0
+      cmd_confirm "${cargs[@]}" "$prompt" || rc=$?
+      [ "$rc" -eq 255 ] && return 130
+      return "$rc"
+      ;;
+
+    input)
+      local prompt="" header="" placeholder="" value="" subtitle="" theme="" password=0 char_limit=0
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --header)        header="${2:-}"; shift 2 ;;
+          --header=*)      header="${1#--header=}"; shift ;;
+          --prompt)        prompt="${2:-}"; shift 2 ;;
+          --prompt=*)      prompt="${1#--prompt=}"; shift ;;
+          --placeholder)   placeholder="${2:-}"; shift 2 ;;
+          --placeholder=*) placeholder="${1#--placeholder=}"; shift ;;
+          --value)         value="${2:-}"; shift 2 ;;
+          --value=*)       value="${1#--value=}"; shift ;;
+          --subtitle)      subtitle="${2:-}"; shift 2 ;;
+          --subtitle=*)    subtitle="${1#--subtitle=}"; shift ;;
+          --theme)         theme="${2:-}"; shift 2 ;;
+          --theme=*)       theme="${1#--theme=}"; shift ;;
+          --password)      password=1; shift ;;
+          --char-limit)    char_limit="${2:-256}"; shift 2 ;;
+          --char-limit=*)  char_limit="${1#--char-limit=}"; shift ;;
+          --width|--timeout) shift 2 ;;
+          --width=*|--timeout=*|--no-show-help|--show-help|--*.foreground*|--*.background*) shift ;;
+          -*)              shift ;;
+          *)               [ -z "$header" ] && header="$1"; shift ;;
+        esac
+      done
+      local title="$header"
+      [ -z "$title" ] && title="${prompt%> }"
+      [ -z "$title" ] && title="Enter a value"
+      local iargs=()
+      [ -n "$placeholder" ] && iargs+=(--placeholder "$placeholder")
+      [ -n "$value" ] && iargs+=(--value "$value")
+      [ -n "$subtitle" ] && iargs+=(--subtitle "$subtitle")
+      [ -n "$theme" ] && iargs+=(--theme "$theme")
+      [ "$password" -eq 1 ] && iargs+=(--password)
+      [ "$char_limit" -gt 0 ] && iargs+=(--char-limit "$char_limit")
+      local rc=0
+      cmd_input ${iargs[@]+"${iargs[@]}"} "$title" || rc=$?
+      [ "$rc" -eq 255 ] && return 130
+      return "$rc"
+      ;;
+
+    spin)
+      cmd_spin "$@"
+      return $?
+      ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -2105,8 +2648,13 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk demo [--hud] [name]     Run bundled demos (fireworks, imgui, mouse_paint...)
   sdlk mame [--hud] [game]     Launch MAME in the terminal (-video soft -window)
   sdlk mame-roms [opts|ids]    Download free legal arcade ROMs from mamedev.org
-  sdlk ask [--multi] Q A B...  Render an inline Dear ImGui radio/checkbox card
-  sdlk progress [opts] Title   Render an inline Dear ImGui progress card (reads stdin)
+  sdlk ask [opts] Q A B...     Retina picker card (tabs, '/' fuzzy search, live PNG previews)
+  sdlk confirm [opts] Q        Retina Yes/No modal card (exit 0/1/255)
+  sdlk input [opts] Prompt     Retina Raycast-style text input card (prints value)
+  sdlk slider [opts] Prompt    Retina liquid-gradient numeric slider card (prints value)
+  sdlk spin [opts] -- <cmd>    Retina spinner card while running a command
+  sdlk progress [opts] Title   Retina progress card (dual liquid bars + throughput sparkline)
+  sdlk gum <subcmd> ...        Drop-in Retina upgrade for Charm's gum (alias gum='sdlk gum')
   sdlk run [--hud] <cmd> ...   Run any SDL3 or SDL2 binary with the Kitty driver
   sdlk bench [--apply]         Benchmark this terminal & recommend fastest settings
   sdlk doctor                  Probe terminal graphics/keyboard, SDL2/3 & MAME status
@@ -2258,7 +2806,12 @@ main() {
     mame-roms)          cmd_mame_roms "$@" ;;
     demo|demos)         cmd_demo "$@" ;;
     ask)                cmd_ask "$@" ;;
+    confirm)            cmd_confirm "$@" ;;
+    input)              cmd_input "$@" ;;
+    slider)             cmd_slider "$@" ;;
+    spin)               cmd_spin "$@" ;;
     progress)           cmd_progress "$@" ;;
+    gum)                cmd_gum "$@" ;;
     run)                cmd_run "$@" ;;
     --)                 cmd_run "$@" ;;
     bench|benchmark)    cmd_bench "$@" ;;
