@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.1] — 2026-11-29
+
+### Fixed
+- **SSH full-frame compression (`o=z`):** force `KITTY_TRANSMIT_DIRECT_ZLIB` when `SSH_CONNECTION` is set (unless `SDL_KITTY_TRANSMIT` overrides it), fixing a fallback to uncompressed `t=d` on terminals whose local profile defaults to SHM (Ghostty/Kitty). Cuts SSH wire up to **125×** (`imgui_sdlrenderer3`: 3,759 KB → 30 KB across 46 frames; `fireworks`: 3,750 KB → 556 KB).
+
+### Documentation
+- Radical honesty audit across `README.md`, `docs/apps-and-ssh.md`, and `docs/blog-0.3ms-terminal-presents.md`: explicit **Honest Limitations** section, verified-vs-untested app table, and measured `SSH_CONNECTION` numbers.
+
 ## [0.6.0] — 2026-11-28
 
 ### Performance
