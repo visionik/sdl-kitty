@@ -953,7 +953,7 @@ _rom_init_index() {
 # Zero-subshell lookup setting _ROM_TITLE and _ROM_META in-process.
 rom_lookup_vars() {
   local want="$1" entry id rest
-  _rom_init_index
+  [ -n "$_ROM_KNOWN_SET" ] || _rom_init_index
   case "$_ROM_KNOWN_SET" in
     *"|${want}|"*)
       for entry in "${MAME_ROM_CATALOG[@]}"; do
@@ -992,6 +992,8 @@ rom_meta() {
   printf '%s' "$_ROM_META"
 }
 
+_SNAP_FLAT_DIRS=()
+_SNAP_SUB_DIRS=()
 _rom_init_snap_dirs() {
   local key="${MAME_SNAP_DIR}|${PWD}"
   if [ "$_SNAP_DIRS_INIT" = "$key" ]; then
@@ -999,7 +1001,9 @@ _rom_init_snap_dirs() {
   fi
   _SNAP_DIRS_INIT="$key"
   _SNAP_DIRS=()
-  local seen="|" d
+  _SNAP_FLAT_DIRS=()
+  _SNAP_SUB_DIRS=()
+  local seen="|" d p
   for d in \
     "$MAME_SNAP_DIR" \
     "${PREFIX}/snap" \
@@ -1013,6 +1017,14 @@ _rom_init_snap_dirs() {
       *)
         _SNAP_DIRS+=("$d")
         seen="${seen}${d}|"
+        for p in "${d}"/*.png; do
+          [ -f "$p" ] && _SNAP_FLAT_DIRS+=("$d")
+          break
+        done
+        for p in "${d}"/*/; do
+          [ -d "$p" ] && _SNAP_SUB_DIRS+=("$d")
+          break
+        done
         ;;
     esac
   done
@@ -1020,16 +1032,23 @@ _rom_init_snap_dirs() {
 
 # Zero-subshell snapshot lookup setting _ROM_SNAP in-process.
 rom_lookup_snap() {
-  local id="$1" d cand
+  local id="$1" d
   _ROM_SNAP=""
-  _rom_init_snap_dirs
-  for d in ${_SNAP_DIRS[@]+"${_SNAP_DIRS[@]}"}; do
-    for cand in "${d}/${id}.png" "${d}/${id}/0000.png" "${d}/${id}/0001.png"; do
-      if [ -f "$cand" ]; then
-        _ROM_SNAP="$cand"
-        return 0
-      fi
-    done
+  [ "$_SNAP_DIRS_INIT" = "${MAME_SNAP_DIR}|${PWD}" ] || _rom_init_snap_dirs
+  for d in ${_SNAP_FLAT_DIRS[@]+"${_SNAP_FLAT_DIRS[@]}"}; do
+    if [ -f "${d}/${id}.png" ]; then
+      _ROM_SNAP="${d}/${id}.png"
+      return 0
+    fi
+  done
+  for d in ${_SNAP_SUB_DIRS[@]+"${_SNAP_SUB_DIRS[@]}"}; do
+    if [ -f "${d}/${id}/0000.png" ]; then
+      _ROM_SNAP="${d}/${id}/0000.png"
+      return 0
+    elif [ -f "${d}/${id}/0001.png" ]; then
+      _ROM_SNAP="${d}/${id}/0001.png"
+      return 0
+    fi
   done
   return 1
 }
@@ -1752,7 +1771,11 @@ EOF
         printf '{"id":'; json_str "$r"
         printf ',"title":'; json_str "$_ROM_TITLE"
         printf ',"meta":'; json_str "$_ROM_META"
-        printf ',"snap":'; json_str "$_ROM_SNAP"
+        if [ -n "$_ROM_SNAP" ]; then
+          printf ',"snap":'; json_str "$_ROM_SNAP"
+        else
+          printf ',"snap":""'
+        fi
         printf ',"recent":%s}' "$is_rec"
       done
       printf ']}\n'
