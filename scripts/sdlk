@@ -2032,16 +2032,114 @@ cmd_demo() {
 }
 
 # ---------------------------------------------------------------------------
-# sdlk progress — graphical Dear ImGui progress card fed via stdin or --feed
+# sdlk progress — graphical Dear ImGui progress card fed via stdin, --feed,
+#                 or wrapping any shell command (`sdlk progress "Title" -- cmd...`)
 # ---------------------------------------------------------------------------
+_progress_wrap_cmd() {
+  local rc_file="$1"
+  shift
+  local tmpdir="" cmd_pipe="" cmd_pid=""
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/sdlk-wrap.XXXXXX")"
+  cmd_pipe="${tmpdir}/out.fifo"
+  mkfifo "$cmd_pipe"
+  trap 'if [ -n "${cmd_pid:-}" ]; then kill "$cmd_pid" 2>/dev/null || true; fi; rm -rf "$tmpdir" 2>/dev/null || true' EXIT
+
+  "$@" >"$cmd_pipe" 2>&1 &
+  cmd_pid=$!
+
+  local re_cmake='^\[[[:space:]]*([0-9]{1,3})%\][[:space:]]*(.*)$'
+  local re_ninja='^\[([0-9]+)/([0-9]+)\][[:space:]]*(.*)$'
+  local re_ctest='^[[:space:]]*([0-9]+)/([0-9]+)[[:space:]]+Test[[:space:]]+#[0-9]+:[[:space:]]*(.*)$'
+  local re_pct='(^|[^0-9])([0-9]{1,3})%'
+  local re_ansi=$'\033''\[[0-9;?]*[A-Za-z]'
+  local raw="" line="" pct="" cur="" tot="" msg="" pfx=""
+
+  while IFS= read -r raw || [ -n "$raw" ]; do
+    line="${raw%$'\r'}"
+    # Strip basic ANSI SGR escapes so ImGui shows crisp text
+    while [[ "$line" =~ $re_ansi ]]; do
+      line="${line/${BASH_REMATCH[0]}/}"
+    done
+    # Trim leading/trailing spaces for empty check
+    local trimmed="${line#"${line%%[![:space:]]*}"}"
+    [ -z "$trimmed" ] && continue
+
+    if [[ "$trimmed" =~ $re_cmake ]]; then
+      pct=$((10#${BASH_REMATCH[1]}))
+      msg="${BASH_REMATCH[2]}"
+      [ "$pct" -gt 100 ] && pct=100
+      pfx="→"
+      case "$msg" in
+        "Built target "*|"Linking "*|"Installed "*) pfx="✓" ;;
+      esac
+      printf '%d %s\nlog %s %s\n' "$pct" "${msg:-Working...}" "$pfx" "${msg:-$trimmed}"
+    elif [[ "$trimmed" =~ $re_ctest ]]; then
+      cur=$((10#${BASH_REMATCH[1]}))
+      tot=$((10#${BASH_REMATCH[2]}))
+      msg="${BASH_REMATCH[3]}"
+      if [ "$tot" -gt 0 ]; then
+        pct=$((cur * 100 / tot))
+        [ "$pct" -gt 100 ] && pct=100
+        printf '%d Running tests (%d/%d)\n' "$pct" "$cur" "$tot"
+      fi
+      case "$msg" in
+        *Failed*|*FAILED*|*Timeout*) printf 'log ✗ %s\n' "$trimmed" ;;
+        *Passed*)                    printf 'log ✓ %s\n' "$trimmed" ;;
+        *)                           printf 'log → %s\n' "$trimmed" ;;
+      esac
+    elif [[ "$trimmed" =~ $re_ninja ]]; then
+      cur=$((10#${BASH_REMATCH[1]}))
+      tot=$((10#${BASH_REMATCH[2]}))
+      msg="${BASH_REMATCH[3]}"
+      if [ "$tot" -gt 0 ]; then
+        pct=$((cur * 100 / tot))
+        [ "$pct" -gt 100 ] && pct=100
+        printf '%d %s\n' "$pct" "${msg:-Working...}"
+      fi
+      printf 'log → %s\n' "${msg:-$trimmed}"
+    elif [[ "$trimmed" =~ $re_pct ]] && [ "$((10#${BASH_REMATCH[2]}))" -le 100 ]; then
+      pct=$((10#${BASH_REMATCH[2]}))
+      printf '%d %s\nlog → %s\n' "$pct" "$trimmed" "$trimmed"
+    else
+      case "$trimmed" in
+        *"error:"*|*"ERROR:"*|*"FAILED"*|*"fatal:"*)
+          printf 'log ✗ %s\n' "$trimmed"
+          ;;
+        *"warning:"*|*"WARNING:"*|*"warn:"*)
+          printf 'log ! %s\n' "$trimmed"
+          ;;
+        *"✓"*|*"✔"*|*"Passed"*|*"100% tests passed"*)
+          printf 'log ✓ %s\n' "$trimmed"
+          ;;
+        *)
+          printf 'log → %s\n' "$trimmed"
+          ;;
+      esac
+    fi
+  done <"$cmd_pipe"
+
+  local cmd_rc=0
+  wait "$cmd_pid" || cmd_rc=$?
+  cmd_pid=""
+  printf '%d\n' "$cmd_rc" >"$rc_file"
+  if [ "$cmd_rc" -eq 0 ]; then
+    printf 'done Completed\n'
+  else
+    printf 'error Exited with status %d\n' "$cmd_rc"
+  fi
+}
+
 cmd_progress() {
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     cat <<'EOF'
-Usage: producer | sdlk progress [--wait] [--auto-close MS] [--subtitle TEXT] [--theme NAME] [--font-size PX] "Title"
-       sdlk progress --feed FILE [--wait] "Title"
+Usage: producer | sdlk progress [--indeterminate] [--wait] [--auto-close MS] [--subtitle TEXT] [--theme NAME] [--font-size PX] "Title"
+       sdlk progress --feed FILE [--indeterminate] [--wait] "Title"
+       sdlk progress [--wait] [--auto-close MS] [--subtitle TEXT] [--theme NAME] ["Title"] -- <command...>
 
-Render a Retina pixel-GUI progress card driven by newline-delimited commands on stdin (or --feed):
+Render a Retina pixel-GUI progress card driven by newline-delimited commands on stdin, --feed,
+or directly wrapping any command after `--` (auto-parsing CMake, Ninja, CTest, and `%` progress):
   <0..100> [status]      Update main progress bar (0-100%) and optional status text
+  indeterminate [status] Switch to sliding comet bar (live activity sparkline)
   sub <0..100> [label]   Show/update secondary progress bar (sub -1 hides it)
   rate <num> [unit]      Push live throughput sample to the sparkline (e.g. rate 4.2 MB/s)
   log <text>             Append line to activity log (leading ✓/✗/↓/→/! rendered as vector icons)
@@ -2049,14 +2147,98 @@ Render a Retina pixel-GUI progress card driven by newline-delimited commands on 
   done [status]          Mark complete (100%); auto-closes unless --wait
   error [status]         Mark failed and wait for Close/Esc
 
-Exit status: 0 on completion, 1 on error, 255 on Esc/Cancel.
-Falls back to plain terminal output when Kitty graphics are unavailable.
+Exit status: 0 on completion, 1 (or wrapped command's exit code) on error, 255 on Esc/Cancel.
+Falls back to plain terminal output (or direct command execution) when Kitty graphics are unavailable.
 EOF
     return 0
   fi
 
+  # Split optional `-- <command...>` wrapper suffix from progress card flags
+  local prog_args=() wrap_cmd=()
+  local saw_sep=0 has_wait=0 has_autoclose=0 has_subtitle=0 has_indet=0 has_title=0
+  while [ "$#" -gt 0 ]; do
+    if [ "$saw_sep" -eq 1 ]; then
+      wrap_cmd+=("$1")
+      shift
+      continue
+    fi
+    case "$1" in
+      --)
+        saw_sep=1
+        shift
+        ;;
+      --wait)
+        has_wait=1
+        prog_args+=("$1")
+        shift
+        ;;
+      --indeterminate)
+        has_indet=1
+        prog_args+=("$1")
+        shift
+        ;;
+      --auto-close)
+        has_autoclose=1
+        prog_args+=("$1" "${2:-}")
+        shift
+        [ "$#" -gt 0 ] && shift
+        ;;
+      --subtitle)
+        has_subtitle=1
+        prog_args+=("$1" "${2:-}")
+        shift
+        [ "$#" -gt 0 ] && shift
+        ;;
+      --feed|--theme|--font-size)
+        prog_args+=("$1" "${2:-}")
+        shift
+        [ "$#" -gt 0 ] && shift
+        ;;
+      -*)
+        prog_args+=("$1")
+        shift
+        ;;
+      *)
+        has_title=1
+        prog_args+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [ "$saw_sep" -eq 1 ]; then
+    if [ "${#wrap_cmd[@]}" -eq 0 ]; then
+      err "sdlk progress: missing command after --"
+      return 2
+    fi
+    if ! can_use_gui_prompt; then
+      "${wrap_cmd[@]}"
+      return $?
+    fi
+    local wrap_args=()
+    [ "$has_indet" -eq 0 ] && wrap_args+=(--indeterminate)
+    [ "$has_wait" -eq 0 ] && [ "$has_autoclose" -eq 0 ] && wrap_args+=(--auto-close 800)
+    [ "$has_subtitle" -eq 0 ] && wrap_args+=(--subtitle "${wrap_cmd[*]}")
+    if [ "${#prog_args[@]}" -gt 0 ]; then
+      wrap_args+=("${prog_args[@]}")
+    fi
+    [ "$has_title" -eq 0 ] && wrap_args+=("${wrap_cmd[0]}")
+
+    local rc_file="" ui_rc=0 cmd_rc=0
+    rc_file="$(mktemp "${TMPDIR:-/tmp}/sdlk-prog-rc.XXXXXX")"
+    _progress_wrap_cmd "$rc_file" "${wrap_cmd[@]}" | run_imgui_progress "${wrap_args[@]}" || ui_rc=$?
+    if [ -s "$rc_file" ]; then
+      IFS= read -r cmd_rc <"$rc_file" || cmd_rc=0
+    fi
+    rm -f "$rc_file" 2>/dev/null || true
+    if [ "$ui_rc" -eq 255 ]; then
+      return 255
+    fi
+    return "$cmd_rc"
+  fi
+
   if can_use_gui_prompt; then
-    run_imgui_progress "$@"
+    run_imgui_progress ${prog_args[@]+"${prog_args[@]}"}
     return $?
   fi
 
@@ -2064,16 +2246,18 @@ EOF
   local line
   while IFS= read -r line; do
     case "$line" in
-      "log "*)      printf '  %s\n' "${line#log }" ;;
-      "title "*)    printf '%s%s%s\n' "$C_BOLD" "${line#title }" "$C_RESET" ;;
-      "subtitle "*) ;;
-      "rate "*)     ;;
-      "sub "*)      ;;
-      "done "*)     ok "${line#done }" ;;
-      "done")       ok "Done" ;;
-      "error "*)    err "${line#error }" ;;
-      "error")      err "Failed" ;;
-      *)            printf '  %s\n' "$line" ;;
+      "log "*)           printf '  %s\n' "${line#log }" ;;
+      "title "*)         printf '%s%s%s\n' "$C_BOLD" "${line#title }" "$C_RESET" ;;
+      "subtitle "*)      ;;
+      "indeterminate "*) printf '  %s\n' "${line#indeterminate }" ;;
+      "indeterminate")   ;;
+      "rate "*)          ;;
+      "sub "*)           ;;
+      "done "*)          ok "${line#done }" ;;
+      "done")            ok "Done" ;;
+      "error "*)         err "${line#error }" ;;
+      "error")           err "Failed" ;;
+      *)                 printf '  %s\n' "$line" ;;
     esac
   done
 }
