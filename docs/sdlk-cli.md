@@ -1,0 +1,65 @@
+# `sdlk` CLI & Agent Reference
+
+`sdlk` is the launcher, widget toolkit, diagnostic CLI, and environment wrapper for `sdl-kitty` — running dynamically linked SDL2/SDL3 apps, MAME, and Retina pixel-GUI cards inside Kitty-graphics terminals (**Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, **Rex**).
+
+## Quick Commands
+
+| Command | Purpose |
+|---|---|
+| `sdlk [--hud[=SPEC]]` | Open the Retina tabbed launcher (MAME with Recently Played + artwork first, Demos, Tools) |
+| `sdlk mame [--hud] [game\|--last]` | Launch MAME (`--last` / `-` relaunches your most recent game) |
+| `sdlk mame --list [--json]` | List all locally discovered playable ROMs (`ROMS_DIR`, `MAME_ROMPATH`, standard MAME dirs) |
+| `sdlk mame --recent [--json]` | Show recently played arcade games in MRU order |
+| `sdlk mame-roms [--list [--json]\|--all]` | Browse or download official free non-commercial ROMs from `mamedev.org` |
+| `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `imgui`, `mouse_paint`, ...) |
+| `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--stdin`, `--multi`, `--tab`, `--preview`, `--theme`) |
+| `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card with sparkline, ETA, and timestamped activity log |
+| `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
+| `sdlk env [--json\|--fish]` | Print `SDL_*` / `DYLD_LIBRARY_PATH` exports (`eval "$(sdlk env)"`) |
+| `sdlk config [show\|get\|set\|unset\|path]` | Persist defaults to `~/.config/sdl-kitty/env.sh` (auto-loaded; explicit env overrides) |
+| `sdlk bench [--quick\|--frames N\|--apply\|--json]` | Benchmark live terminal transport modes and save fastest config |
+| `sdlk doctor [--json]` | Single-shot native Kitty graphics/keyboard probe, SDL2/3, MAME, ROMs & actionable `fixes[]` |
+| `sdlk completions <bash\|zsh\|fish>` | Print dynamic shell tab completions |
+
+## Persistent Config (`sdlk config`)
+
+`sdlk` automatically loads `~/.config/sdl-kitty/env.sh` on startup without overriding variables already set in your environment:
+
+```bash
+sdlk config set rompath "/path/to/MAME ROMs (merged)"
+sdlk config set snap-dir "/path/to/mame/snap"
+sdlk config set theme catppuccin        # tokyo | catppuccin | nord | amber | light
+sdlk config show --json
+```
+
+You can also cycle themes live inside any `sdlk` / `sdlk ask` / `sdlk progress` card with **`Ctrl+T`** and save the active theme directly to `env.sh` with **`Ctrl+S`**.
+
+## Pipe-Friendly Picker (`sdlk ask --stdin --print`)
+
+```bash
+branch="$(git branch --format='%(refname:short)' | sdlk ask --print 'Switch branch?')"
+echo "Selected: $branch"
+
+# Rich rows with subtitles and live preview PNGs:
+printf 'Metal Slug|1996 SNK|/path/mslug.png\n1942|1984 Capcom|/path/1942.png\n' \
+  | sdlk ask --print 'Pick arcade game'
+```
+
+## Agent & CI Integration (`--json` & `--timeout`)
+
+All discovery and diagnostic commands support deterministic `--json` output with zero ANSI escapes (and `sdlk doctor --json` still probes `/dev/tty` when a controlling terminal is attached):
+
+```bash
+sdlk doctor --json          # terminal, probes, lib_sdl3/2, mame, roms, fixes[], ok
+sdlk env --json             # exact SDL3/SDL2 env var dictionary
+sdlk demo --list --json     # available demos + preview paths
+sdlk mame --list --json     # installed ROMs with titles, snapshots, and recent flag
+sdlk mame --recent --json   # MRU recently played games
+sdlk bench --quick --json   # 4-mode FPS/median/p95 + recommended transport
+sdlk run --timeout 3 ./my-sdl3-smoke-test
+```
+
+## Interactive Hotkeys
+
+- **In `sdlk` / `sdlk ask`:** `↑`/`↓` or `j`/`k` move, `PageUp`/`PageDown` (±5), `Home`/`End` or `g`/`G` top/bottom, `Tab` or `h`/`l` switch tabs, `/` fuzzy filter, `1`–`9` quick pick, `Ctrl+T` cycle theme, `Ctrl+S` save theme, `Enter` confirm, `Esc` cancel.
+- **In every SDL app (`sdlk mame` / `sdlk demo` / `sdlk run`):** `F12` toggle live HUD, `Shift+F12` cycle HUD corner, `F10` lossless PNG screenshot (`SDL_KITTY_CAPTURE_DIR`), `Shift+F10` record MP4, `F1` toggle help overlay.

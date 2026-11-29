@@ -306,6 +306,32 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         cap_out, _ = p_cap.communicate(timeout=3.0)
         os.close(master)
         assert p_cap.returncode == 0 and cap_out.decode().strip() == "gfx=1 kb=1", cap_out
+
+        # 10. Pipe-friendly `sdlk ask --print` reading options from stdin over live CTTY
+        sdlk = os.path.join(repo_root, "scripts", "sdlk")
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 100, 1280, 720))
+        def _ctty_pipe():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p_pipe = subprocess.Popen(
+            [sdlk, "ask", "--print", "Pick branch"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, preexec_fn=_ctty_pipe, pass_fds=(slave,),
+        )
+        os.close(slave)
+        p_pipe.stdin.write(b"main|Prod\nfeat/sdlk-accretive|Bets\nfeat/gum-drop-in|Wave2\n")
+        p_pipe.stdin.close()
+        drain_pty(master, 0.50)
+        safe_write(master, b"\x1b[B")
+        drain_pty(master, 0.20)
+        safe_write(master, b"\r")
+        drain_pty(master, 0.30)
+        pipe_out, pipe_err = p_pipe.communicate(timeout=3.0)
+        os.close(master)
+        assert p_pipe.returncode == 0 and pipe_out.decode().strip() == "feat/sdlk-accretive", (
+            p_pipe.returncode, pipe_out, pipe_err
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -412,7 +438,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 16 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 17 CLI + PTY widget assertions passed")
     return 0
 
 
