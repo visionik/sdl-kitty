@@ -1945,6 +1945,15 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             draw_pill_badge(dl, font, badge_sz, ImVec2(right_x, y + (title_sz - badge_sz * 1.48f) * 0.5f),
                             eta_pill, with_alpha(theme.accent, 0.14f),
                             with_alpha(theme.accent, 0.40f), theme.accent);
+        } else if (finished) {
+            const char *st_pill = had_error ? "Failed" : "Complete";
+            const ImVec4 st_col = had_error ? theme.err : theme.ok;
+            const ImVec2 st_tsz = font->CalcTextSizeA(badge_sz, FLT_MAX, 0.0f, st_pill);
+            const float st_w = st_tsz.x + badge_sz * 1.16f;
+            right_x -= (st_w + 8.0f);
+            draw_pill_badge(dl, font, badge_sz, ImVec2(right_x, y + (title_sz - badge_sz * 1.48f) * 0.5f),
+                            st_pill, with_alpha(st_col, 0.16f),
+                            with_alpha(st_col, 0.48f), st_col);
         }
 
         const float title_x = icon_c.x + icon_r + 12.0f;
@@ -2078,12 +2087,14 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                         ImVec2(l1.x - 1.0f, l0.y + hdr_h),
                         u32(with_alpha(theme.border, 0.65f)), 1.0f);
 
+            const float log_view_h = (l1.y - l0.y) - hdr_h - 10.0f;
             ImGui::SetCursorScreenPos(ImVec2(l0.x + 8.0f, l0.y + hdr_h + 4.0f));
             ImGui::BeginChild("##progress_logs",
-                              ImVec2((l1.x - l0.x) - 16.0f, (l1.y - l0.y) - hdr_h - 10.0f),
-                              0, ImGuiWindowFlags_NoBackground);
+                              ImVec2((l1.x - l0.x) - 20.0f, log_view_h),
+                              0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
             ImDrawList *cdl = ImGui::GetWindowDrawList();
             const float log_sz = font_size * 0.78f;
+            const float ts_sz = font_size * 0.62f;
             const float row_h = log_sz * 1.48f;
             const float row_w = ImGui::GetContentRegionAvail().x;
 
@@ -2095,13 +2106,23 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                 const ImVec2 ic(rp.x + ir + 8.0f, rp.y + row_h * 0.50f);
                 draw_vec_icon(cdl, ic, ir, pl.icon, with_alpha(pl.col, fade), now_sec);
 
+                /* Subtle relative timestamp on the right edge of each log row */
+                char rel_t[16], rel_buf[20];
+                const double rel_s = (pl.added_ms >= start_ms) ? (double)(pl.added_ms - start_ms) / 1000.0 : 0.0;
+                format_mmss(rel_t, sizeof(rel_t), rel_s);
+                std::snprintf(rel_buf, sizeof(rel_buf), "+%s", rel_t);
+                const ImVec2 rts = font->CalcTextSizeA(ts_sz, FLT_MAX, 0.0f, rel_buf);
+                const float ts_x = rp.x + row_w - rts.x - 6.0f;
+                cdl->AddText(font, ts_sz, ImVec2(ts_x, rp.y + (row_h - ts_sz) * 0.5f),
+                             u32(with_alpha(theme.text_muted, 0.58f * fade)), rel_buf);
+
                 const float tx = ic.x + ir + 10.0f;
                 const ImVec4 txt_col = (pl.icon == VecIcon::Cross)
                                            ? with_alpha(theme.err, fade)
                                            : with_alpha(theme.text, fade * 0.92f);
                 draw_text_ellipsis(cdl, font, log_sz,
                                    ImVec2(tx, rp.y + (row_h - log_sz) * 0.5f),
-                                   std::max(40.0f, row_w - (tx - rp.x) - 8.0f),
+                                   std::max(40.0f, ts_x - tx - 10.0f),
                                    u32(txt_col), pl.text);
                 ImGui::Dummy(ImVec2(row_w, row_h));
             }
@@ -2109,7 +2130,32 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                 ImGui::SetScrollHereY(1.0f);
                 scroll_bottom = false;
             }
+            const float log_scroll_y = ImGui::GetScrollY();
+            const float log_scroll_max = ImGui::GetScrollMaxY();
             ImGui::EndChild();
+
+            if (log_scroll_max > 1.0f) {
+                const float sb_w = 4.0f;
+                const float sb_x0 = l1.x - 8.0f;
+                const float sb_y0 = l0.y + hdr_h + 6.0f;
+                const float sb_y1 = l1.y - 8.0f;
+                const float track_h = std::max(18.0f, sb_y1 - sb_y0);
+                const float ratio = clampf(log_view_h / (log_view_h + log_scroll_max), 0.12f, 1.0f);
+                const float thumb_h = clampf(track_h * ratio, 18.0f, track_h);
+                const float frac = clampf(log_scroll_y / log_scroll_max, 0.0f, 1.0f);
+                const float ty0 = sb_y0 + (track_h - thumb_h) * frac;
+                dl->AddRectFilled(ImVec2(sb_x0, sb_y0), ImVec2(sb_x0 + sb_w, sb_y1),
+                                  u32(with_alpha(theme.border, 0.35f)), sb_w * 0.5f);
+                dl->AddRectFilled(ImVec2(sb_x0, ty0), ImVec2(sb_x0 + sb_w, ty0 + thumb_h),
+                                  u32(with_alpha(theme.accent, 0.72f)), sb_w * 0.5f);
+                if (log_scroll_y > 1.0f) {
+                    dl->AddRectFilledMultiColor(
+                        ImVec2(l0.x + 2.0f, l0.y + hdr_h + 1.0f),
+                        ImVec2(l1.x - 12.0f, l0.y + hdr_h + 15.0f),
+                        u32(with_alpha(theme.well_bg, 0.85f)), u32(with_alpha(theme.well_bg, 0.85f)),
+                        u32(with_alpha(theme.well_bg, 0.0f)),  u32(with_alpha(theme.well_bg, 0.0f)));
+                }
+            }
         }
 
         /* --- Footer Row --- */
@@ -2124,7 +2170,11 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         if (!finished) {
             float kx = ix0;
             kx += draw_keycap(dl, font, hint_sz, ImVec2(kx, key_y), "Esc", theme) + 8.0f;
+            const ImVec2 csz_k = font->CalcTextSizeA(hint_sz, FLT_MAX, 0.0f, "Cancel");
             dl->AddText(font, hint_sz, ImVec2(kx, lbl_y), u32(theme.text_muted), "Cancel");
+            kx += csz_k.x + 16.0f;
+            kx += draw_keycap(dl, font, hint_sz, ImVec2(kx, key_y), "^T", theme) + 8.0f;
+            dl->AddText(font, hint_sz, ImVec2(kx, lbl_y), u32(theme.text_muted), "Theme");
         } else {
             char done_msg[96];
             if (had_error) {
