@@ -2313,6 +2313,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
     float anim_tab_x = -1.0f;
     float anim_tab_w = 0.0f;
     float anim_focus_y = -1.0f;
+    bool scroll_target_active = false;
+    float target_scroll_y = 0.0f;
     int prev_preview_idx = focus_global;
     Uint64 preview_changed_ms = 0;
     Uint64 last_tick_ms = SDL_GetTicks();
@@ -2369,6 +2371,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         search_query.clear();
         search_open = false;
         anim_focus_y = -1.0f;
+        scroll_target_active = false;
         const AskTab &tab = cfg.tabs[(size_t)active_tab];
         if (!tab.indices.empty()) {
             bool in_tab = false;
@@ -2961,7 +2964,19 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 }
 
                 if (is_foc && ensure_focus_visible) {
-                    ImGui::SetScrollHereY(0.45f);
+                    const float local_y = row_y[k] - list_origin.y;
+                    const float cur_sy = ImGui::GetScrollY();
+                    const float max_sy = std::max(0.0f, (cur_y - list_origin.y) - list_view_h);
+                    /* Keep focused row comfortably framed inside viewport; glide smoothly */
+                    const float pad_top = h * 0.45f;
+                    const float pad_bot = h * 0.45f;
+                    if (local_y - pad_top < cur_sy) {
+                        target_scroll_y = clampf(local_y - list_view_h * 0.35f, 0.0f, max_sy);
+                        scroll_target_active = true;
+                    } else if (local_y + h + pad_bot > cur_sy + list_view_h) {
+                        target_scroll_y = clampf(local_y + h - list_view_h * 0.65f, 0.0f, max_sy);
+                        scroll_target_active = true;
+                    }
                     ensure_focus_visible = false;
                 }
 
@@ -3073,8 +3088,26 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 }
             }
         }
-        const float list_scroll_y = ImGui::GetScrollY();
+        float list_scroll_y = ImGui::GetScrollY();
         const float list_scroll_max = ImGui::GetScrollMaxY();
+        if (scroll_target_active) {
+            /* Cancel spring if user scrolled manually via mouse wheel */
+            if (std::fabs(ImGui::GetIO().MouseWheel) > 0.01f) {
+                scroll_target_active = false;
+            } else {
+                const float clamped_target = clampf(target_scroll_y, 0.0f, list_scroll_max);
+                const float sp = 1.0f - std::exp(-18.0f * dt);
+                float next_sy = list_scroll_y + (clamped_target - list_scroll_y) * sp;
+                if (std::fabs(clamped_target - next_sy) < 0.6f) {
+                    next_sy = clamped_target;
+                    scroll_target_active = false;
+                } else {
+                    any_animating = true;
+                }
+                ImGui::SetScrollY(next_sy);
+                list_scroll_y = next_sy;
+            }
+        }
         ImGui::EndChild();
 
         /* Sleek rounded glass scrollbar + top/bottom edge fade vignettes when scrollable */
