@@ -12,6 +12,7 @@ import pty
 import re
 import select
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -977,6 +978,67 @@ def test_gum_suite(repo_root: str, bin_path: str) -> None:
             env=dumb_env, text=True, capture_output=True, check=True,
         )
         assert "Service" in r_tbl.stdout and "MAME" in r_tbl.stdout, r_tbl.stdout
+
+        # 19. Live SIGWINCH terminal resize across interactive widgets (1000x640 -> 1560x920 -> 760x480)
+        for w_args in [
+            ["--file-browser", "--input-file", sample_dir],
+            ["--pager", "--input-file", md_path, "notes.md"],
+        ]:
+            master, slave = pty.openpty()
+            cur_ws = [32, 100, 1000, 640]
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *cur_ws))
+            r_env = os.environ.copy()
+            r_env.update({
+                "SDL_VIDEO_DRIVER": "kitty",
+                "SDL_RENDER_DRIVER": "software",
+                "SDL_KITTY_ALTSCREEN": "0",
+                "SDL_KITTY_MOUSE": "0",
+                "SDL_KITTY_PLACE_CELLS": "1",
+                "SDL_KITTY_RESIZE_SETTLE_MS": "30",
+                "SDL_KITTY_TRANSMIT": "zlib",
+                "TERM": "xterm-ghostty",
+            })
+            r_env.pop("SDL_KITTY_FB_FIXED", None)
+            r_env.pop("SDL_KITTY_VIEWPORT", None)
+            pr = subprocess.Popen(
+                [bin_path] + w_args, stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+                env=r_env, start_new_session=True,
+            )
+            os.close(slave)
+            seen = []
+            def _drain_r(dur: float) -> None:
+                end = time.time() + dur
+                while time.time() < end:
+                    rr, _, _ = select.select([master], [], [], 0.02)
+                    if rr:
+                        try:
+                            d = os.read(master, 262144)
+                            if not d: break
+                            if b"\x1b[>0q" in d: safe_write(master, b"\x1bP>|ghostty 1.1.3\x1b\\\x1b[?62;c")
+                            if b"\x1b[14t" in d: safe_write(master, f"\x1b[4;{cur_ws[3]};{cur_ws[2]}t".encode())
+                            if b"\x1b[?u" in d: safe_write(master, b"\x1b[?1u")
+                            for m in re.finditer(rb"a=q[^;]*i=(\d+)", d):
+                                safe_write(master, b"\x1b_Gi=" + m.group(1) + b";OK\x1b\\\x1b[?62;c")
+                            for m in re.finditer(rb"a=T,[^;]*s=(\d+),v=(\d+)", d):
+                                sz = (int(m.group(1)), int(m.group(2)))
+                                if not seen or seen[-1] != sz:
+                                    seen.append(sz)
+                        except OSError:
+                            break
+            _drain_r(0.45)
+            cur_ws[:] = [46, 136, 1560, 920]
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", *cur_ws))
+            os.killpg(pr.pid, signal.SIGWINCH)
+            _drain_r(0.45)
+            cur_ws[:] = [24, 76, 760, 480]
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", *cur_ws))
+            os.killpg(pr.pid, signal.SIGWINCH)
+            _drain_r(0.45)
+            safe_write(master, b"\x1b")
+            _drain_r(0.25)
+            pr.wait(timeout=4.0)
+            os.close(master)
+            assert seen == [(1000, 640), (1560, 920), (760, 480)], (w_args, seen)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -990,7 +1052,7 @@ def main() -> int:
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
     test_gum_suite(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 48 CLI + PTY widget & gum suite assertions passed")
+    print("kitty_sdlk_widgets_test: all 50 CLI + PTY widget, gum & SIGWINCH resize assertions passed")
     return 0
 
 

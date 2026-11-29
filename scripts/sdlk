@@ -468,64 +468,9 @@ run_imgui_ask() {
   [ "$nopt" -lt 2 ] && nopt=2
   [ "$nopt" -gt 12 ] && nopt=12
 
-  local cols=80 rows=24 sz=""
-  sz="$(stty size </dev/tty 2>/dev/null || true)"
-  if [ -n "$sz" ]; then
-    rows="${sz%% *}"
-    cols="${sz##* }"
-  fi
-
-  local extra_rows=0
-  [ "$has_tabs" -eq 1 ] && extra_rows=2
-  local row_mult=2
-  [ "$has_sub" -eq 1 ] && row_mult=3
-  local max_vp_w=96
-  [ "$has_preview" -eq 1 ] && max_vp_w=112
-  local vp_col="${SDL_KITTY_VIEWPORT_COL:-3}"
-  local vp_row="${SDL_KITTY_VIEWPORT_ROW:-3}"
-  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
-  local vp_h="${SDL_KITTY_VIEWPORT_H:-$((10 + extra_rows + nopt * row_mult))}"
-  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt "$max_vp_w" ] && vp_w="$max_vp_w"
-  [ "$vp_w" -lt 44 ] && vp_w=44
-  [ "$vp_h" -lt 16 ] && vp_h=16
-  if [ "$((vp_col + vp_w - 1))" -gt "$cols" ] && [ "$cols" -gt "$vp_col" ]; then
-    vp_w=$((cols - vp_col + 1))
-  fi
-  if [ "$((vp_row + vp_h - 1))" -gt "$rows" ] && [ "$rows" -gt "$((vp_row + 2))" ]; then
-    vp_h=$((rows - vp_row - 1))
-  fi
-
-  local max_fb_w=1600
-  [ "$has_preview" -eq 1 ] && max_fb_w=1680
-  local fb_w=$((vp_w * 16))
-  local fb_h=$((vp_h * 32))
-  if [ "$fb_w" -gt "$max_fb_w" ]; then
-    fb_h=$((fb_h * max_fb_w / fb_w))
-    fb_w="$max_fb_w"
-  fi
-  if [ "$fb_h" -gt 960 ]; then
-    fb_w=$((fb_w * 960 / fb_h))
-    fb_h=960
-  fi
-  [ "$fb_w" -lt 640 ] && fb_w=640
-  [ "$fb_h" -lt 448 ] && fb_h=448
-
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
-  local mode_label="single"
-  [ "$multi" -eq 1 ] && mode_label="multi"
-  local max_key="$nopt"
-  [ "$max_key" -gt 9 ] && max_key=9
-
   export_sdl_env
-  {
-    printf '\033[2J\033[H\033[?25l'
-    if [ "$has_tabs" -eq 1 ]; then
-      printf '\033[1;1H\033[1m sdlk \033[0m  %s-select  (↑↓ move · / filter · Tab tabs · 1-%d pick · Enter confirm · Esc cancel)' "$mode_label" "$max_key"
-    else
-      printf '\033[1;1H\033[1m sdlk \033[0m  %s-select  (↑↓ move · / filter · 1-%d pick · Enter confirm · Esc cancel)' "$mode_label" "$max_key"
-    fi
-    printf '\033[H'
-  } >/dev/tty 2>/dev/null || true
+  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
 
   : >"$err_log"
   local rc=0
@@ -533,8 +478,7 @@ run_imgui_ask() {
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
-  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-${vp_col},${vp_row},${vp_w},${vp_h}}" \
-  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
   printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
@@ -548,48 +492,9 @@ run_imgui_panel() {
   local mode_hint="$1"
   shift
 
-  local cols=100 rows=30 sz=""
-  sz="$(stty size </dev/tty 2>/dev/null || true)"
-  if [ -n "$sz" ]; then
-    rows="${sz%% *}"
-    cols="${sz##* }"
-  fi
-
-  local vp_col="${SDL_KITTY_VIEWPORT_COL:-3}"
-  local vp_row="${SDL_KITTY_VIEWPORT_ROW:-3}"
-  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
-  local vp_h="${SDL_KITTY_VIEWPORT_H:-$((rows - 4))}"
-  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt 116 ] && vp_w=116
-  [ -z "${SDL_KITTY_VIEWPORT_H:-}" ] && [ "$vp_h" -gt 32 ] && vp_h=32
-  [ "$vp_w" -lt 48 ] && vp_w=48
-  [ "$vp_h" -lt 16 ] && vp_h=16
-  if [ "$((vp_col + vp_w - 1))" -gt "$cols" ] && [ "$cols" -gt "$vp_col" ]; then
-    vp_w=$((cols - vp_col + 1))
-  fi
-  if [ "$((vp_row + vp_h - 1))" -gt "$rows" ] && [ "$rows" -gt "$((vp_row + 2))" ]; then
-    vp_h=$((rows - vp_row - 1))
-  fi
-
-  local fb_w=$((vp_w * 16))
-  local fb_h=$((vp_h * 32))
-  if [ "$fb_w" -gt 1600 ]; then
-    fb_h=$((fb_h * 1600 / fb_w))
-    fb_w=1600
-  fi
-  if [ "$fb_h" -gt 960 ]; then
-    fb_w=$((fb_w * 960 / fb_h))
-    fb_h=960
-  fi
-  [ "$fb_w" -lt 768 ] && fb_w=768
-  [ "$fb_h" -lt 480 ] && fb_h=480
-
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  {
-    printf '\033[2J\033[H\033[?25l'
-    printf '\033[1;1H\033[1m sdlk \033[0m  %s  (Esc=cancel)' "$mode_hint"
-    printf '\033[H'
-  } >/dev/tty 2>/dev/null || true
+  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
 
   : >"$err_log"
   local rc=0
@@ -597,8 +502,7 @@ run_imgui_panel() {
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
-  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-${vp_col},${vp_row},${vp_w},${vp_h}}" \
-  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
   printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
@@ -701,40 +605,6 @@ run_imgui_progress() {
     [ "$a" = "--feed" ] && has_feed=1
   done
 
-  local cols=80 rows=24 sz=""
-  sz="$(stty size </dev/tty 2>/dev/null || true)"
-  if [ -n "$sz" ]; then
-    rows="${sz%% *}"
-    cols="${sz##* }"
-  fi
-
-  local vp_col="${SDL_KITTY_VIEWPORT_COL:-3}"
-  local vp_row="${SDL_KITTY_VIEWPORT_ROW:-3}"
-  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
-  local vp_h="${SDL_KITTY_VIEWPORT_H:-28}"
-  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt 96 ] && vp_w=96
-  [ "$vp_w" -lt 44 ] && vp_w=44
-  [ "$vp_h" -lt 14 ] && vp_h=14
-  if [ "$((vp_col + vp_w - 1))" -gt "$cols" ] && [ "$cols" -gt "$vp_col" ]; then
-    vp_w=$((cols - vp_col + 1))
-  fi
-  if [ "$((vp_row + vp_h - 1))" -gt "$rows" ] && [ "$rows" -gt "$((vp_row + 2))" ]; then
-    vp_h=$((rows - vp_row - 1))
-  fi
-
-  local fb_w=$((vp_w * 16))
-  local fb_h=$((vp_h * 32))
-  if [ "$fb_w" -gt 1600 ]; then
-    fb_h=$((fb_h * 1600 / fb_w))
-    fb_w=1600
-  fi
-  if [ "$fb_h" -gt 960 ]; then
-    fb_w=$((fb_w * 960 / fb_h))
-    fb_h=960
-  fi
-  [ "$fb_w" -lt 640 ] && fb_w=640
-  [ "$fb_h" -lt 448 ] && fb_h=448
-
   local tmpdir="" fifo="" relay_pid=""
   local extra_args=()
   if [ "$has_feed" -eq 0 ]; then
@@ -752,11 +622,7 @@ run_imgui_progress() {
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  {
-    printf '\033[2J\033[H\033[?25l'
-    printf '\033[1;1H\033[1m sdlk \033[0m  progress  (Esc=cancel)'
-    printf '\033[H'
-  } >/dev/tty 2>/dev/null || true
+  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
 
   : >"$err_log"
   local rc=0
@@ -764,8 +630,7 @@ run_imgui_progress() {
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
-  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-${vp_col},${vp_row},${vp_w},${vp_h}}" \
-  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" --progress ${extra_args[@]+"${extra_args[@]}"} "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
 
@@ -809,46 +674,16 @@ find_real_gum() {
   return 1
 }
 
-# Compact centered glass modal card runner (for --confirm, --input, --slider)
+# Centered glass modal card runner (for --confirm, --input, --slider) — resizes live on SIGWINCH
 run_imgui_card() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
   local mode_hint="$1"
   shift
 
-  local cols=80 rows=24 sz=""
-  sz="$(stty size </dev/tty 2>/dev/null || true)"
-  if [ -n "$sz" ]; then
-    rows="${sz%% *}"
-    cols="${sz##* }"
-  fi
-
-  local vp_w="${SDL_KITTY_VIEWPORT_W:-76}"
-  local vp_h="${SDL_KITTY_VIEWPORT_H:-14}"
-  [ "$vp_w" -gt $((cols - 4)) ] && vp_w=$((cols - 4))
-  [ "$vp_w" -lt 44 ] && vp_w=44
-  [ "$vp_h" -gt $((rows - 4)) ] && vp_h=$((rows - 4))
-  [ "$vp_h" -lt 11 ] && vp_h=11
-
-  local vp_col="${SDL_KITTY_VIEWPORT_COL:-$(( (cols - vp_w) / 2 + 1 ))}"
-  local vp_row="${SDL_KITTY_VIEWPORT_ROW:-$(( (rows - vp_h) / 3 + 1 ))}"
-  [ "$vp_col" -lt 1 ] && vp_col=1
-  [ "$vp_row" -lt 2 ] && vp_row=2
-
-  local fb_w=$((vp_w * 16))
-  local fb_h=$((vp_h * 32))
-  [ "$fb_w" -gt 1280 ] && fb_w=1280
-  [ "$fb_h" -gt 520 ] && fb_h=520
-  [ "$fb_w" -lt 640 ] && fb_w=640
-  [ "$fb_h" -lt 340 ] && fb_h=340
-
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  {
-    printf '\033[2J\033[H\033[?25l'
-    printf '\033[1;1H\033[1m sdlk \033[0m  %s  (Esc=cancel)' "$mode_hint"
-    printf '\033[H'
-  } >/dev/tty 2>/dev/null || true
+  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
 
   : >"$err_log"
   local rc=0
@@ -856,8 +691,7 @@ run_imgui_card() {
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
   SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
-  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-${vp_col},${vp_row},${vp_w},${vp_h}}" \
-  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
   printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
@@ -2873,10 +2707,7 @@ EOF
       [ -n "$theme" ]    && ask_args+=(--theme "$theme")
       [ -n "$font_sz" ]  && ask_args+=(--font-size "$font_sz")
       ask_args+=("$question" "$yes_lbl" "$no_lbl")
-      SDL_KITTY_VIEWPORT_W="${SDL_KITTY_VIEWPORT_W:-64}" \
-      SDL_KITTY_VIEWPORT_H="${SDL_KITTY_VIEWPORT_H:-13}" \
-      SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-1024x400}" \
-        run_imgui_ask "${ask_args[@]}" || rc=$?
+      run_imgui_ask "${ask_args[@]}" || rc=$?
     else
       local cargs=(--confirm --affirmative "$yes_lbl" --negative "$no_lbl")
       [ "$def_idx" -eq 1 ] && cargs+=(--default-no)

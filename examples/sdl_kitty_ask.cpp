@@ -2701,8 +2701,16 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                     break;
                 }
                 if (tty_wake) {
-                    /* Kitty driver intercepted F10/F12 or SIGWINCH arrived */
+                    /* SIGWINCH or F10/F12 arrived: run settle frames so KITTY_HandleWinch
+                     * fires after resize_settle_ms and reflows the card to the new pane size. */
                     SDL_RenderPresent(renderer);
+                    for (int sf = 0; sf < 8 && running; ++sf) {
+                        if (wait_for_input_ms(16, &pending_ev, nullptr, -1)) {
+                            has_pending_ev = true;
+                            break;
+                        }
+                    }
+                    break;
                 }
             }
         }
@@ -4004,7 +4012,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     break;
                 }
                 if (tty_wake) {
-                    SDL_RenderPresent(renderer);
+                    settle_frames = std::max(settle_frames, 8);
+                    break;
                 }
             }
         } else {
@@ -4015,8 +4024,10 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     break;
                 }
                 if (tty_wake) {
-                    /* Kitty driver intercepted F10/F12 or SIGWINCH arrived */
-                    SDL_RenderPresent(renderer);
+                    /* SIGWINCH or F10/F12 arrived: run settle frames so KITTY_HandleWinch
+                     * fires after resize_settle_ms and reflows the card to the new pane size. */
+                    settle_frames = std::max(settle_frames, 8);
+                    break;
                 }
             }
         }
@@ -4862,7 +4873,7 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    SDL_Window *window = SDL_CreateWindow("sdl-kitty-ask", 0, 0, 0);
+    SDL_Window *window = SDL_CreateWindow("sdl-kitty-ask", 0, 0, SDL_WINDOW_RESIZABLE);
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();

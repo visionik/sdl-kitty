@@ -1046,13 +1046,13 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 if (wait_for_input_ms(std::min(80, std::max(15, 530 - (int)(cm % 530))), &pending_ev, &tw, -1)) {
                     has_pending_ev = true; break;
                 }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         } else {
             while (!done) {
                 bool tw = false;
                 if (wait_for_input_ms(120, &pending_ev, &tw, -1)) { has_pending_ev = true; break; }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         }
     }
@@ -1565,13 +1565,13 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 if (wait_for_input_ms(std::min(80, std::max(15, 530 - (int)(cm % 530))), &pending_ev, &tw, -1)) {
                     has_pending_ev = true; break;
                 }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         } else {
             while (!done) {
                 bool tw = false;
                 if (wait_for_input_ms(120, &pending_ev, &tw, -1)) { has_pending_ev = true; break; }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         }
     }
@@ -1983,7 +1983,7 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 if (wait_for_input_ms(std::min(80, std::max(15, 530 - (int)(cm % 530))), &pending_ev, &tw, -1)) {
                     has_pending_ev = true; break;
                 }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         }
     }
@@ -2361,13 +2361,13 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 if (wait_for_input_ms(std::min(80, std::max(15, 530 - (int)(cm % 530))), &pending_ev, &tw, -1)) {
                     has_pending_ev = true; break;
                 }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         } else {
             while (!done) {
                 bool tw = false;
                 if (wait_for_input_ms(120, &pending_ev, &tw, -1)) { has_pending_ev = true; break; }
-                if (tw) SDL_RenderPresent(renderer);
+                if (tw) { settle_frames = std::max(settle_frames, 8); break; }
             }
         }
     }
