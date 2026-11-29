@@ -511,6 +511,65 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
             rc_w = p_w.wait(timeout=3.0)
             os.close(master)
             assert rc_w == expect_rc, (wrap_cmd, rc_w, expect_rc)
+
+        # 16. `--multi` Ctrl+A (select all visible) + Ctrl+D (clear all) + `--filter` bare-Esc cancel
+        rc_m1, _ = run_ask_pty(
+            bin_path, ["--multi", "All?", "Alpha", "Beta", "Gamma", "Delta"],
+            [(0.12, b"\x1b[97;5u"), (0.18, b"\r")],
+        )
+        assert rc_m1 == 15, f"Ctrl+A expected 15, got {rc_m1}"
+        rc_m2, _ = run_ask_pty(
+            bin_path, ["--multi", "Clear?", "Alpha", "Beta", "Gamma", "Delta"],
+            [(0.12, b"\x1b[97;5u"), (0.12, b"\x1b[100;5u"), (0.12, b"\x1b[B"), (0.12, b" "), (0.18, b"\r")],
+        )
+        assert rc_m2 == 2, f"Ctrl+A/Ctrl+D expected 2, got {rc_m2}"
+        rc_m3, _ = run_ask_pty(
+            bin_path, ["--multi", "--filter", "FilteredAll?", "Alpha", "Beto", "Gamma", "Delta"],
+            [(0.12, b"a"), (0.12, b"\x1b[97;5u"), (0.18, b"\r")],
+        )
+        assert rc_m3 == 13, f"Filtered Ctrl+A expected 13, got {rc_m3}"
+        rc_esc, _ = run_ask_pty(
+            bin_path, ["--filter", "EscIdle?", "Alpha", "Beta"],
+            [(0.20, b"\x1b")],
+        )
+        assert rc_esc == 255, f"--filter bare Esc expected 255, got {rc_esc}"
+
+        # 17. Progress keyboard log scrolling (PageUp pauses auto-follow, Shift+G resumes)
+        fifo3 = os.path.join(tmp, "scroll.fifo")
+        os.mkfifo(fifo3)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 1920, 1280))
+        p_sc = subprocess.Popen(
+            [bin_path, "--progress", "--feed", fifo3, "Scroll Lock Test"],
+            stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+            env=env, start_new_session=True,
+        )
+        os.close(slave)
+        fw_fd = None
+        t_open = time.time() + 4.0
+        while fw_fd is None and time.time() < t_open:
+            drain_pty(master, 0.04)
+            try:
+                fw_fd = os.open(fifo3, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                pass
+        assert fw_fd is not None, "scroll FIFO never opened"
+        fl = fcntl.fcntl(fw_fd, fcntl.F_GETFL)
+        fcntl.fcntl(fw_fd, fcntl.F_SETFL, fl & ~os.O_NONBLOCK)
+        with os.fdopen(fw_fd, "w", buffering=1) as fw:
+            fw.write("50 Running...\n" + "".join(f"log -> Line {i}\n" for i in range(45)))
+            drain_pty(master, 0.18)
+            safe_write(master, b"\x1b[5~\x1b[5~")  # PageUp x2 (pause auto-follow)
+            drain_pty(master, 0.15)
+            fw.write("log ✓ Streamed while paused\n")
+            drain_pty(master, 0.12)
+            safe_write(master, b"G")  # Resume auto-follow
+            drain_pty(master, 0.12)
+            fw.write("done Scroll test complete\n")
+        drain_pty(master, 0.30)
+        rc_sc = p_sc.wait(timeout=4.0)
+        os.close(master)
+        assert rc_sc == 0, f"progress scroll test expected 0, got {rc_sc}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -578,6 +637,18 @@ def test_accretive_cli(repo_root: str) -> None:
 
         doc_rom = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], env=base_env, text=True))
         assert doc_rom["roms"]["count"] >= 2, doc_rom
+        assert doc_rom["snaps"]["matched"] >= 1 and isinstance(doc_rom["snaps"]["dirs"], list), doc_rom
+
+        # Missing-snap coverage check emits actionable snap-dir fix
+        no_snap_env = {**base_env, "SDLK_MAME_SNAP_DIR": os.path.join(tmp, "empty-snap")}
+        os.makedirs(no_snap_env["SDLK_MAME_SNAP_DIR"], exist_ok=True)
+        os.makedirs(os.path.join(tmp, "only-fake-roms"), exist_ok=True)
+        open(os.path.join(tmp, "only-fake-roms", "zztest_nosnap.zip"), "wb").write(b"PK")
+        no_snap_env["SDLK_ROMS_DIR"] = os.path.join(tmp, "only-fake-roms")
+        no_snap_env["SDLK_CONFIG_FILE"] = os.path.join(tmp, "no-cfg.sh")
+        doc_nosnap = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], env=no_snap_env, text=True))
+        assert doc_nosnap["snaps"]["matched"] == 0 and doc_nosnap["snaps"]["missing"] >= 1, doc_nosnap
+        assert any("snap-dir" in fx for fx in doc_nosnap["fixes"]), doc_nosnap["fixes"]
 
         subprocess.run([sdlk, "mame", "1942"], env=base_env, check=True)
         subprocess.run([sdlk, "mame", "mslug"], env=base_env, check=True)
@@ -617,7 +688,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 25 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 28 CLI + PTY widget assertions passed")
     return 0
 
 

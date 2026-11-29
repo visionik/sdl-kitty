@@ -60,7 +60,7 @@ sdlk progress --theme nord --wait "Running tests" -- ctest --test-dir build -R k
 All discovery and diagnostic commands support deterministic `--json` output with zero ANSI escapes (and `sdlk doctor --json` still probes `/dev/tty` when a controlling terminal is attached):
 
 ```bash
-sdlk doctor --json          # terminal, probes, lib_sdl3/2, mame, roms, fixes[], ok
+sdlk doctor --json          # terminal, probes, lib_sdl3/2, mame, roms, snaps, fixes[], ok
 sdlk env --json             # exact SDL3/SDL2 env var dictionary
 sdlk demo --list --json     # available demos + preview paths
 sdlk mame --list --json     # installed ROMs with titles, snapshots, and recent flag
@@ -71,5 +71,6 @@ sdlk run --timeout 3 ./my-sdl3-smoke-test
 
 ## Interactive Hotkeys
 
-- **In `sdlk` / `sdlk ask`:** `↑`/`↓` or `j`/`k` move, `PageUp`/`PageDown` (±5), `Home`/`End` or `g`/`G` top/bottom, `Tab` or `h`/`l` switch tabs, `/` fuzzy filter, `1`–`9` quick pick, `Ctrl+T` cycle theme, `Ctrl+S` save theme, `Enter` confirm, `Esc` cancel.
+- **In `sdlk` / `sdlk ask`:** `↑`/`↓` or `j`/`k` move, `PageUp`/`PageDown` (±5), `Home`/`End` or `g`/`G` top/bottom, `Tab` or `h`/`l` switch tabs, `/` fuzzy filter, `1`–`9` quick pick, `Space` toggle / `Ctrl+A` select all visible / `Ctrl+D` clear all (`--multi`), `Ctrl+T` cycle theme, `Ctrl+S` save theme, `Enter` confirm, `Esc` cancel.
+- **In `sdlk progress`:** `↑`/`↓` or `j`/`k` / `PageUp`/`PageDown` / `g`/`G` scroll the 2,000-line Activity Log (scrolling up pauses auto-follow; `End`/`G` resumes follow), `Ctrl+T` cycle theme, `Ctrl+S` save theme, `Esc` cancel.
 - **In every SDL app (`sdlk mame` / `sdlk demo` / `sdlk run`):** `F12` toggle live HUD, `Shift+F12` cycle HUD corner, `F10` lossless PNG screenshot (`SDL_KITTY_CAPTURE_DIR`), `Shift+F10` record MP4, `F1` toggle help overlay.
