@@ -2091,8 +2091,44 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
 /* -------------------------------------------------------------------------
  * 5. Inline Scrollback Retina Card (`gum format` / `style` / `join`)
- *    Renders one crisp glassmorphic card and exits immediately (`LEAVE_IMAGES=1`).
+ *    Renders one crisp glassmorphic card and exits cleanly (`LEAVE_IMAGES=1`).
  * ------------------------------------------------------------------------- */
+
+/* Drain any late-arriving terminal probe replies (XTVERSION, DA1, XTWINOPS,
+ * Kitty APC a=q/OK) while the TTY is still in raw no-echo mode so nothing
+ * ever leaks onto the caller's shell prompt after a fast 1-frame render. */
+static void drain_late_tty_replies(int idle_quiet_ms = 40, int max_total_ms = 140)
+{
+    if (!isatty(STDIN_FILENO)) return;
+    const Uint64 start = SDL_GetTicks();
+    Uint64 last_rx = start;
+    char trash[512];
+    for (;;) {
+        const Uint64 now = SDL_GetTicks();
+        if ((int)(now - start) >= max_total_ms) break;
+        if ((int)(now - last_rx) >= idle_quiet_ms) break;
+        const int remain = std::min(idle_quiet_ms - (int)(now - last_rx),
+                                    max_total_ms - (int)(now - start));
+        struct pollfd pfd;
+        pfd.fd = STDIN_FILENO;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        const int r = poll(&pfd, 1, std::max(1, remain));
+        if (r > 0 && (pfd.revents & POLLIN)) {
+            const ssize_t n = read(STDIN_FILENO, trash, sizeof(trash));
+            if (n > 0) {
+                last_rx = SDL_GetTicks();
+            } else {
+                break;
+            }
+        } else if (r == 0) {
+            break;
+        } else {
+            break;
+        }
+    }
+    tcflush(STDIN_FILENO, TCIFLUSH);
+}
 
 static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
                            SDL_Window *window, SDL_Renderer *renderer,

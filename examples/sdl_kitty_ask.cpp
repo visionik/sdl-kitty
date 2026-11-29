@@ -4995,6 +4995,9 @@ int main(int argc, char **argv)
     ImGui::DestroyContext();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
+    /* Drain any late terminal probe replies (XTVERSION/DA1/XTWINOPS/APC) while
+     * the TTY is still in raw no-echo mode so nothing leaks to the shell prompt. */
+    drain_late_tty_replies(cfg.static_print ? 50 : 25, cfg.static_print ? 180 : 80);
     SDL_Quit();
     return rc;
 }

@@ -681,6 +681,7 @@ run_imgui_inline_card() {
   SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
   SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
   SDL_KITTY_ALTSCREEN="0" \
+  SDL_KITTY_MOUSE="0" \
   SDL_KITTY_PLACE_CELLS="1" \
   SDL_KITTY_VIEWPORT="2,${start_row},${vp_w},${vp_h}" \
   SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
