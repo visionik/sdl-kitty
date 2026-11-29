@@ -13,6 +13,7 @@
 | `sdlk mame-roms [--list [--json]\|--all]` | Browse or download official free non-commercial ROMs from `mamedev.org` |
 | `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `imgui`, `mouse_paint`, ...) |
 | `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--tab`, `--preview`, `--theme`; plain-TTY fallback outside Kitty) |
+| `sdlk confirm [opts] "Question?"` | Render a compact Yes/No Retina confirmation dialog (`--default yes\|no`, `--yes-label`, `--no-label`, `--json`; exit `0`/`1`/`255`; `[Y/n]` TTY fallback) |
 | `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card (`--indeterminate` comet bar, sparkline, ETA, 2000-line timestamped log) |
 | `sdlk progress [opts] ["Title"] -- <cmd...>` | Wrap any command in a live progress card (auto-parses CMake/Ninja/CTest/`%`; exact exit code; plain passthrough outside Kitty) |
 | `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
@@ -53,6 +54,16 @@ Wrap any build, test, or download command in a live Retina progress card — sta
 ```bash
 sdlk progress "Building sdl-kitty" -- cmake --build build -j8
 sdlk progress --theme nord --wait "Running tests" -- ctest --test-dir build -R kitty
+```
+
+## Confirmation Dialog (`sdlk confirm`)
+
+Drop-in Yes/No confirmation modal with single-key `Y` / `N` shortcuts, customizable labels/subtitles, structured `--json`, and automatic `[Y/n]` fallback outside Kitty:
+
+```bash
+if sdlk confirm --default no --subtitle "Irreversible" "Purge build cache?"; then
+  rm -rf build
+fi
 ```
 
 ## Agent & CI Integration (`--json` & `--timeout`)

@@ -570,6 +570,63 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         rc_sc = p_sc.wait(timeout=4.0)
         os.close(master)
         assert rc_sc == 0, f"progress scroll test expected 0, got {rc_sc}"
+
+        # 18. `sdlk confirm` (plain-TTY [Y/n] & [y/N] fallback + live Kitty GUI Y/N instant keys + --json)
+        for c_args, c_reply, c_rc, c_ans in [
+            (["--json", "Deploy?"], b"\n", 0, "yes"),
+            (["--default", "no", "--json", "Purge?"], b"\n", 1, "no"),
+            (["--json", "Cancel?"], b"q\n", 255, None),
+        ]:
+            master, slave = pty.openpty()
+            def _ctty_cp():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+            p_cp = subprocess.Popen(
+                [sdlk, "confirm"] + c_args,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env={**os.environ, "SDLK_NO_GUI_PROMPT": "1", "TERM": "xterm-256color"},
+                preexec_fn=_ctty_cp, pass_fds=(slave,),
+            )
+            os.close(slave)
+            p_cp.stdin.close()
+            cbuf = b""
+            csent = False
+            t_cp = time.time() + 2.5
+            while time.time() < t_cp and p_cp.poll() is None:
+                r, _, _ = select.select([master], [], [], 0.02)
+                if r:
+                    try: cbuf += os.read(master, 4096)
+                    except OSError: break
+                    if not csent and (b"[Y/n]" in cbuf or b"[y/N]" in cbuf):
+                        safe_write(master, c_reply)
+                        csent = True
+            cout, _ = p_cp.communicate(timeout=3.0)
+            os.close(master)
+            assert p_cp.returncode == c_rc and json.loads(cout.decode())["answer"] == c_ans, (c_args, p_cp.returncode, cout)
+
+        for k_args, k_key, k_rc, k_ans in [
+            (["--default", "no", "--json", "Purge?"], b"y", 0, "yes"),
+            (["--json", "Continue?"], b"n", 1, "no"),
+        ]:
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 100, 1280, 720))
+            def _ctty_ck():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+            p_ck = subprocess.Popen(
+                [sdlk, "confirm"] + k_args,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env={**env, "KITTY_WINDOW_ID": "1"},
+                preexec_fn=_ctty_ck, pass_fds=(slave,),
+            )
+            os.close(slave)
+            p_ck.stdin.close()
+            drain_pty(master, 0.40)
+            safe_write(master, k_key)
+            drain_pty(master, 0.25)
+            kout, _ = p_ck.communicate(timeout=3.0)
+            os.close(master)
+            assert p_ck.returncode == k_rc and json.loads(kout.decode())["answer"] == k_ans, (k_args, p_ck.returncode, kout)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -676,6 +733,8 @@ def test_accretive_cli(repo_root: str) -> None:
 
     typo = subprocess.run([sdlk, "doctr"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert typo.returncode == 2 and "Did you mean:" in typo.stderr and "sdlk doctor" in typo.stderr, typo.stderr
+    typo_conf = subprocess.run([sdlk, "confrm"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert typo_conf.returncode == 2 and "sdlk confirm" in typo_conf.stderr, typo_conf.stderr
     typo_demo = subprocess.run([sdlk, "demo", "firewrok"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert typo_demo.returncode == 1 and "Did you mean:" in typo_demo.stderr and "sdlk demo fireworks" in typo_demo.stderr, typo_demo.stderr
 
@@ -688,7 +747,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 28 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 31 CLI + PTY widget assertions passed")
     return 0
 
 
