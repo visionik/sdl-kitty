@@ -333,26 +333,96 @@ static int theme_index_for_name(const std::string &name)
     return 0;
 }
 
-/* Floating glass pill toast shown briefly when cycling themes with Ctrl+T. */
+/* Persist SDL_KITTY_ASK_THEME into ~/.config/sdl-kitty/env.sh (respecting
+ * SDLK_CONFIG_FILE / XDG_CONFIG_HOME) while preserving all other saved lines. */
+static bool persist_theme_to_env(const char *theme_name)
+{
+    std::string cfg_path;
+    const char *explicit_cfg = std::getenv("SDLK_CONFIG_FILE");
+    if (explicit_cfg && explicit_cfg[0]) {
+        cfg_path = explicit_cfg;
+    } else {
+        const char *xdg = std::getenv("XDG_CONFIG_HOME");
+        const char *home = std::getenv("HOME");
+        std::string dir;
+        if (xdg && xdg[0]) {
+            dir = std::string(xdg) + "/sdl-kitty";
+        } else if (home && home[0]) {
+            dir = std::string(home) + "/.config/sdl-kitty";
+        } else {
+            return false;
+        }
+        (void)mkdir(dir.c_str(), 0755);
+        cfg_path = dir + "/env.sh";
+    }
+
+    /* Ensure parent directory exists for explicit SDLK_CONFIG_FILE too */
+    const size_t slash = cfg_path.rfind('/');
+    if (slash != std::string::npos && slash > 0) {
+        (void)mkdir(cfg_path.substr(0, slash).c_str(), 0755);
+    }
+
+    std::vector<std::string> lines;
+    bool replaced = false;
+    if (FILE *in = std::fopen(cfg_path.c_str(), "r")) {
+        char buf[1024];
+        while (std::fgets(buf, sizeof(buf), in)) {
+            std::string ln(buf);
+            while (!ln.empty() && (ln.back() == '\n' || ln.back() == '\r')) ln.pop_back();
+            if (ln.rfind("export SDL_KITTY_ASK_THEME=", 0) == 0 ||
+                ln.rfind("SDL_KITTY_ASK_THEME=", 0) == 0) {
+                lines.push_back(std::string("export SDL_KITTY_ASK_THEME=\"") + theme_name + "\"");
+                replaced = true;
+            } else {
+                lines.push_back(ln);
+            }
+        }
+        std::fclose(in);
+    } else {
+        lines.push_back("# sdl-kitty user defaults (auto-loaded by sdlk; explicit env vars override)");
+    }
+    if (!replaced) {
+        lines.push_back(std::string("export SDL_KITTY_ASK_THEME=\"") + theme_name + "\"");
+    }
+
+    const std::string tmp_path = cfg_path + ".tmp." + std::to_string((long)getpid());
+    FILE *out = std::fopen(tmp_path.c_str(), "w");
+    if (!out) return false;
+    for (const std::string &ln : lines) {
+        std::fprintf(out, "%s\n", ln.c_str());
+    }
+    std::fclose(out);
+    if (std::rename(tmp_path.c_str(), cfg_path.c_str()) != 0) {
+        (void)std::remove(tmp_path.c_str());
+        return false;
+    }
+    return true;
+}
+
+/* Floating glass pill toast shown briefly when cycling (Ctrl+T) or saving (Ctrl+S) themes. */
 static bool draw_theme_toast(ImDrawList *dl, ImFont *font, float font_size,
                              const ImVec2 &cmin, const ImVec2 &cmax,
                              const AskTheme &theme, int theme_idx,
-                             Uint64 toast_ms, Uint64 now_ms)
+                             Uint64 toast_ms, Uint64 now_ms, bool saved_toast = false)
 {
     if (toast_ms == 0 || now_ms < toast_ms) return false;
     const Uint64 age = now_ms - toast_ms;
-    const Uint64 total_ms = 1350;
+    const Uint64 total_ms = 1450;
     if (age >= total_ms) return false;
     float alpha = 1.0f;
     if (age < 120) {
         alpha = (float)age / 120.0f;
-    } else if (age > 950) {
-        alpha = 1.0f - (float)(age - 950) / (float)(total_ms - 950);
+    } else if (age > 1020) {
+        alpha = 1.0f - (float)(age - 1020) / (float)(total_ms - 1020);
     }
     alpha = clampf(alpha, 0.0f, 1.0f);
 
-    char label[64];
-    std::snprintf(label, sizeof(label), "Theme  %s", kThemeLabels[theme_idx % kNumThemes]);
+    char label[96];
+    if (saved_toast) {
+        std::snprintf(label, sizeof(label), "Saved  %s", kThemeLabels[theme_idx % kNumThemes]);
+    } else {
+        std::snprintf(label, sizeof(label), "Theme  %s  (^S save)", kThemeLabels[theme_idx % kNumThemes]);
+    }
     const float sz = font_size * 0.72f;
     const ImVec2 tsz = font->CalcTextSizeA(sz, FLT_MAX, 0.0f, label);
     const float swatch_w = sz * 1.45f;
@@ -364,18 +434,24 @@ static bool draw_theme_toast(ImDrawList *dl, ImFont *font, float font_size,
     const ImVec2 p0(cx - pw * 0.5f, cmin.y + 12.0f + slide);
     const ImVec2 p1(p0.x + pw, p0.y + ph);
 
+    const ImVec4 rim_col = saved_toast ? theme.ok : theme.accent;
     dl->AddRectFilled(ImVec2(p0.x, p0.y + 3.0f), ImVec2(p1.x, p1.y + 5.0f),
                       IM_COL32(0, 0, 0, (int)(alpha * 68.0f)), ph * 0.5f);
     dl->AddRectFilled(p0, p1, u32(with_alpha(theme.surface_active, 0.94f * alpha)), ph * 0.5f);
-    dl->AddRect(p0, p1, u32(with_alpha(theme.accent, 0.72f * alpha)), ph * 0.5f, 0, 1.25f);
+    dl->AddRect(p0, p1, u32(with_alpha(rim_col, 0.78f * alpha)), ph * 0.5f, 0, 1.25f);
 
-    /* Dual theme color swatch dots */
+    /* Dual theme color swatch dots (or emerald check when saved) */
     const float cy = (p0.y + p1.y) * 0.5f;
     const float dr = sz * 0.28f;
-    dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr, cy), dr,
-                        u32(with_alpha(theme.accent, alpha)), 20);
-    dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr * 2.75f, cy), dr,
-                        u32(with_alpha(theme.accent2, alpha)), 20);
+    if (saved_toast) {
+        dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr * 1.4f, cy), dr * 1.35f,
+                            u32(with_alpha(theme.ok, alpha)), 20);
+    } else {
+        dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr, cy), dr,
+                            u32(with_alpha(theme.accent, alpha)), 20);
+        dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr * 2.75f, cy), dr,
+                            u32(with_alpha(theme.accent2, alpha)), 20);
+    }
 
     dl->AddText(font, sz, ImVec2(p0.x + pad_x + swatch_w, p0.y + (ph - tsz.y) * 0.5f),
                 u32(with_alpha(theme.text, alpha)), label);
@@ -1444,6 +1520,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     AskTheme theme = initial_theme;
     int theme_idx = theme_index_for_name(cfg.theme);
     Uint64 theme_toast_ms = 0;
+    bool theme_toast_saved = false;
     int feed_fd = open(cfg.feed_path.c_str(), O_RDONLY | O_NONBLOCK);
     if (feed_fd < 0) {
         std::fprintf(stderr, "failed to open --feed %s: %s\n",
@@ -1622,7 +1699,13 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                     theme_idx = (theme_idx + 1) % kNumThemes;
                     theme = resolve_theme(kThemeNames[theme_idx]);
                     apply_base_style(ImGui::GetStyle(), theme);
+                    theme_toast_saved = false;
                     theme_toast_ms = SDL_GetTicks();
+                } else if (ev.key.key == SDLK_S && (ev.key.mod & SDL_KMOD_CTRL)) {
+                    if (persist_theme_to_env(kThemeNames[theme_idx])) {
+                        theme_toast_saved = true;
+                        theme_toast_ms = SDL_GetTicks();
+                    }
                 } else if (ev.key.key == SDLK_ESCAPE) {
                     cancelled = !finished;
                     running = false;
@@ -1999,7 +2082,8 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         }
 
         const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
-                                                    theme, theme_idx, theme_toast_ms, now_ms);
+                                                    theme, theme_idx, theme_toast_ms, now_ms,
+                                                    theme_toast_saved);
 
         ImGui::End();
 
@@ -2056,6 +2140,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
     AskTheme theme = initial_theme;
     int theme_idx = theme_index_for_name(cfg.theme);
     Uint64 theme_toast_ms = 0;
+    bool theme_toast_saved = false;
     const int nopt = (int)cfg.options.size();
     const int ntabs = (int)cfg.tabs.size();
     const bool use_tabs = (ntabs > 1);
@@ -2228,7 +2313,13 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     theme_idx = (theme_idx + 1) % kNumThemes;
                     theme = resolve_theme(kThemeNames[theme_idx]);
                     apply_base_style(ImGui::GetStyle(), theme);
+                    theme_toast_saved = false;
                     theme_toast_ms = SDL_GetTicks();
+                } else if (key == SDLK_S && (mod & SDL_KMOD_CTRL)) {
+                    if (persist_theme_to_env(kThemeNames[theme_idx])) {
+                        theme_toast_saved = true;
+                        theme_toast_ms = SDL_GetTicks();
+                    }
                 } else if (key == SDLK_ESCAPE) {
                     if (search_open) {
                         search_open = false;
@@ -2260,27 +2351,41 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                         set_single_focus(vis[(size_t)next].global_idx);
                         ensure_focus_visible = true;
                     }
-                } else if (key == SDLK_HOME || key == SDLK_PAGEUP) {
+                } else if (key == SDLK_HOME || (!search_open && key == SDLK_G && !(mod & SDL_KMOD_SHIFT))) {
                     if (!vis.empty()) {
                         focus_vis_pos = 0;
                         set_single_focus(vis[0].global_idx);
                         ensure_focus_visible = true;
                     }
-                } else if (key == SDLK_END || key == SDLK_PAGEDOWN) {
+                } else if (key == SDLK_END || (!search_open && key == SDLK_G && (mod & SDL_KMOD_SHIFT))) {
                     if (!vis.empty()) {
                         focus_vis_pos = (int)vis.size() - 1;
                         set_single_focus(vis.back().global_idx);
+                        ensure_focus_visible = true;
+                    }
+                } else if (key == SDLK_PAGEUP) {
+                    if (!vis.empty()) {
+                        const int next = std::max(0, focus_vis_pos - 5);
+                        focus_vis_pos = next;
+                        set_single_focus(vis[(size_t)next].global_idx);
+                        ensure_focus_visible = true;
+                    }
+                } else if (key == SDLK_PAGEDOWN) {
+                    if (!vis.empty()) {
+                        const int next = std::min((int)vis.size() - 1, focus_vis_pos + 5);
+                        focus_vis_pos = next;
+                        set_single_focus(vis[(size_t)next].global_idx);
                         ensure_focus_visible = true;
                     }
                 } else if (key == SDLK_TAB) {
                     switch_tab(active_tab + ((mod & SDL_KMOD_SHIFT) ? -1 : 1));
                     vis = build_visible(active_tab);
                 } else if (!search_open && use_tabs &&
-                           (key == SDLK_LEFT || key == SDLK_LEFTBRACKET)) {
+                           (key == SDLK_LEFT || key == SDLK_LEFTBRACKET || key == SDLK_H)) {
                     switch_tab(active_tab - 1);
                     vis = build_visible(active_tab);
                 } else if (!search_open && use_tabs &&
-                           (key == SDLK_RIGHT || key == SDLK_RIGHTBRACKET)) {
+                           (key == SDLK_RIGHT || key == SDLK_RIGHTBRACKET || key == SDLK_L)) {
                     switch_tab(active_tab + 1);
                     vis = build_visible(active_tab);
                 } else if (!search_open && (key == SDLK_SLASH || (key == SDLK_F && (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))))) {
@@ -3061,7 +3166,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         legend_item("^T", "Theme");
 
         const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
-                                                    theme, theme_idx, theme_toast_ms, now_ms);
+                                                    theme, theme_idx, theme_toast_ms, now_ms,
+                                                    theme_toast_saved);
 
         ImGui::End();
 
