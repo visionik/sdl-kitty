@@ -254,16 +254,58 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         os.close(master)
         assert p.returncode == 1, f"progress error expected rc=1, got {p.returncode}"
 
-        # 8. Live Ctrl+T theme switch on scrolled list + Enter select
+        # 8. Live Ctrl+T theme switch + Ctrl+S env.sh persistence + PageDown (+5)
         opts_many = [f"Game {i}|198{i % 10} Arcade" for i in range(1, 13)]
         out_theme = os.path.join(tmp, "theme_out.txt")
-        rc, err = run_ask_pty(
-            bin_path,
-            ["--out", out_theme, "Theme test"] + opts_many,
-            [(0.15, b"\x1b[B"), (0.20, b"\x1b[116;5u"), (0.20, b"\r")],
+        cfg_save = os.path.join(tmp, "saved_env.sh")
+        open(cfg_save, "w").write('export MAME_ROMPATH="/tmp/preserved"\n')
+        old_cfg_env = os.environ.get("SDLK_CONFIG_FILE")
+        os.environ["SDLK_CONFIG_FILE"] = cfg_save
+        try:
+            rc, err = run_ask_pty(
+                bin_path,
+                ["--out", out_theme, "Theme test"] + opts_many,
+                [(0.15, b"\x1b[6~"), (0.18, b"\x1b[116;5u"), (0.18, b"\x1b[115;5u"), (0.20, b"\r")],
+            )
+        finally:
+            if old_cfg_env is None:
+                os.environ.pop("SDLK_CONFIG_FILE", None)
+            else:
+                os.environ["SDLK_CONFIG_FILE"] = old_cfg_env
+        assert rc == 0, f"Ctrl+T/Ctrl+S/PageDown failed: rc={rc} err={err}"
+        assert open(out_theme).read().strip() == "5", open(out_theme).read()
+        saved_txt = open(cfg_save).read()
+        assert 'export MAME_ROMPATH="/tmp/preserved"' in saved_txt, saved_txt
+        assert 'export SDL_KITTY_ASK_THEME="catppuccin"' in saved_txt, saved_txt
+
+        # 9. Native C++ --probe-caps on live controlling PTY
+        master, slave = pty.openpty()
+        def _ctty():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p_cap = subprocess.Popen(
+            [bin_path, "--probe-caps"],
+            stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            preexec_fn=_ctty,
         )
-        assert rc == 0, f"Ctrl+T theme switch failed: rc={rc} err={err}"
-        assert open(out_theme).read().strip() == "1"
+        os.close(slave)
+        pbuf = b""
+        replied = False
+        t_end = time.time() + 2.5
+        while p_cap.poll() is None and time.time() < t_end:
+            r, _, _ = select.select([master], [], [], 0.02)
+            if r:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                pbuf += chunk
+                if not replied and b"a=q" in pbuf and b"\x1b[?u" in pbuf:
+                    replied = True
+                    safe_write(master, b"\x1b_Gi=31;OK\x1b\\\x1b[?1u\x1b[?62;c")
+        cap_out, _ = p_cap.communicate(timeout=3.0)
+        os.close(master)
+        assert p_cap.returncode == 0 and cap_out.decode().strip() == "gfx=1 kb=1", cap_out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -271,9 +313,9 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
 def test_accretive_cli(repo_root: str) -> None:
     sdlk = os.path.join(repo_root, "scripts", "sdlk")
 
-    # 9. Structured --json outputs for agents/tools
+    # 10. Structured --json outputs + fixes[] + run --timeout
     doc = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], text=True))
-    assert doc["lib_sdl3"]["ok"] is True and "terminal" in doc and "probes" in doc, doc
+    assert doc["lib_sdl3"]["ok"] is True and isinstance(doc["fixes"], list), doc
 
     demos = json.loads(subprocess.check_output([sdlk, "demo", "--list", "--json"], text=True))
     assert len(demos["demos"]) >= 10, demos
@@ -289,15 +331,33 @@ def test_accretive_cli(repo_root: str) -> None:
     )
     assert eval_out == "kitty", eval_out
 
-    # 10. sdlk config persistence, theme validation, auto-load & caller override
+    r_to = subprocess.run([sdlk, "run", "--timeout", "0.25", "sleep", "5"])
+    assert r_to.returncode == 124, r_to.returncode
+    r_ok = subprocess.run([sdlk, "run", "--timeout", "2", "true"])
+    assert r_ok.returncode == 0, r_ok.returncode
+
+    # 11. sdlk config persistence, mame --list/--recent/--last & caller override
     tmp = tempfile.mkdtemp(prefix="sdlk-cfg-")
     try:
         cfg_file = os.path.join(tmp, "env.sh")
+        rec_file = os.path.join(tmp, "recent-roms")
         rom_dir = os.path.join(tmp, "Arcade ROMs (281)")
+        snap_dir = os.path.join(tmp, "snap")
         os.makedirs(rom_dir)
+        os.makedirs(snap_dir)
         open(os.path.join(rom_dir, "mslug.zip"), "wb").write(b"PK\x05\x06")
+        open(os.path.join(rom_dir, "1942.zip"), "wb").write(b"PK\x05\x06")
+        open(os.path.join(snap_dir, "mslug.png"), "wb").write(b"\x89PNG")
+        fake_mame = os.path.join(tmp, "fake_mame")
+        open(fake_mame, "w").write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake_mame, 0o755)
+
         base_env = os.environ.copy()
         base_env["SDLK_CONFIG_FILE"] = cfg_file
+        base_env["SDLK_RECENT_ROMS_FILE"] = rec_file
+        base_env["SDLK_MAME_SNAP_DIR"] = snap_dir
+        base_env["SDLK_MAME_BIN"] = fake_mame
+        base_env["SDLK_QUIET"] = "1"
         base_env["SDLK_DATA_DIR"] = os.path.join(tmp, "empty-data")
         base_env.pop("SDLK_ROMS_DIR", None)
         base_env.pop("MAME_ROMPATH", None)
@@ -308,15 +368,20 @@ def test_accretive_cli(repo_root: str) -> None:
         assert subprocess.check_output([sdlk, "config", "get", "theme"], env=base_env, text=True).strip() == "catppuccin"
         assert subprocess.check_output([sdlk, "config", "get", "rompath"], env=base_env, text=True).strip() == rom_dir
 
-        # Caller env overrides saved config
         ov_env = {**base_env, "SDL_KITTY_ASK_THEME": "nord"}
         assert subprocess.check_output([sdlk, "config", "get", "theme"], env=ov_env, text=True).strip() == "nord"
 
-        # doctor --json sees ROM discovered via saved MAME_ROMPATH
         doc_rom = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], env=base_env, text=True))
-        assert doc_rom["roms"]["count"] >= 1, doc_rom
+        assert doc_rom["roms"]["count"] >= 2, doc_rom
 
-        # Invalid theme rejected
+        subprocess.run([sdlk, "mame", "1942"], env=base_env, check=True)
+        subprocess.run([sdlk, "mame", "mslug"], env=base_env, check=True)
+        mlist = json.loads(subprocess.check_output([sdlk, "mame", "--list", "--json"], env=base_env, text=True))
+        assert any(r["id"] == "mslug" and r["recent"] and r["snap"].endswith("mslug.png") for r in mlist["roms"]), mlist
+        mrec = json.loads(subprocess.check_output([sdlk, "mame", "--recent", "--json"], env=base_env, text=True))
+        assert [r["id"] for r in mrec["roms"]] == ["mslug", "1942"], mrec
+        subprocess.run([sdlk, "mame", "--last"], env=base_env, check=True)
+
         bad = subprocess.run([sdlk, "config", "set", "theme", "bogus"], env=base_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert bad.returncode == 2
 
@@ -325,7 +390,7 @@ def test_accretive_cli(repo_root: str) -> None:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # 11. Shell completions (bash syntax check + zsh + fish) & typo suggestions
+    # 12. Shell completions (bash syntax check + zsh + fish) & typo suggestions
     bash_comp = subprocess.check_output([sdlk, "completions", "bash"], text=True)
     subprocess.run(["/bin/bash", "-n"], input=bash_comp, text=True, check=True)
     zsh_comp = subprocess.check_output([sdlk, "completions", "zsh"], text=True)
@@ -347,7 +412,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 12 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 16 CLI + PTY widget assertions passed")
     return 0
 
 
