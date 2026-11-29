@@ -383,27 +383,29 @@ static int theme_index_for_name(const std::string &name)
 /* Persist SDL_KITTY_ASK_THEME into ~/.config/sdl-kitty/env.sh (respecting
  * SDLK_CONFIG_FILE / XDG_CONFIG_HOME) while preserving all other saved lines. */
 enum class UiStyle {
-    Modern = 0,
-    Classic,
-    Neon,
-    Minimal,
-    Glass
+    Mica = 0,     /* Crisp Fluent/Mica-inspired flat elevation + right caption strip */
+    Aqua,         /* Translucent Liquid Glass + aurora bokeh + 3-dot left toolbar */
+    Platinum,     /* Retro 90s pinstripe titlebar + 3D bevels + double-ringed default CTA */
+    Cube,         /* Jet-black titlebar workstation + sharp chiseled 0px 3D bevels */
+    Minimal,      /* Swiss editorial: zero chrome, hairline rules, pure typography */
+    Neon          /* Perspective grid + 45-deg chamfered HUD + additive bloom */
 };
 
-static const int kNumStyles = 5;
-static const char *const kStyleNames[kNumStyles]  = { "modern", "classic", "neon", "minimal", "glass" };
-static const char *const kStyleLabels[kNumStyles] = { "Modern", "Classic", "Neon (Tron)", "Minimal", "Glass" };
+static const int kNumStyles = 6;
+static const char *const kStyleNames[kNumStyles]  = { "mica", "aqua", "platinum", "cube", "minimal", "neon" };
+static const char *const kStyleLabels[kNumStyles] = { "Mica", "Aqua", "Platinum", "Cube", "Minimal", "Neon" };
 
-static UiStyle g_ui_style = UiStyle::Modern;
+static UiStyle g_ui_style = UiStyle::Mica;
 static int g_ui_style_idx = 0;
 
 static int resolve_style_index(const std::string &name)
 {
-    if (name.empty() || name == "modern" || name == "default" || name == "flat") return 0;
-    if (name == "classic" || name == "retro" || name == "next" || name == "mac" || name == "beos") return 1;
-    if (name == "neon" || name == "tron" || name == "cyber" || name == "cyberpunk" || name == "hud") return 2;
-    if (name == "minimal" || name == "swiss" || name == "editorial" || name == "clean" || name == "paper") return 3;
-    if (name == "glass" || name == "frosted") return 4;
+    if (name.empty() || name == "mica" || name == "fluent" || name == "modern" || name == "default") return 0;
+    if (name == "aqua" || name == "glass" || name == "frosted" || name == "tahoe") return 1;
+    if (name == "platinum" || name == "classic" || name == "retro" || name == "pinstripe") return 2;
+    if (name == "cube" || name == "workstation" || name == "chisel" || name == "slate") return 3;
+    if (name == "minimal" || name == "swiss" || name == "editorial" || name == "clean" || name == "paper") return 4;
+    if (name == "neon" || name == "grid" || name == "cyber" || name == "hud") return 5;
     return 0;
 }
 
@@ -521,11 +523,10 @@ static bool draw_theme_toast(ImDrawList *dl, ImFont *font, float font_size,
     const ImVec2 p1(p0.x + pw, p0.y + ph);
 
     const ImVec4 rim_col = saved_toast ? theme.ok : theme.accent;
-    const float rad = (g_ui_style == UiStyle::Classic || g_ui_style == UiStyle::Neon)
-                          ? 0.0f
-                          : (g_ui_style == UiStyle::Minimal ? 4.0f : ph * 0.5f);
+    const bool sharp = (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube || g_ui_style == UiStyle::Neon);
+    const float rad = sharp ? 0.0f : (g_ui_style == UiStyle::Minimal ? 4.0f : (g_ui_style == UiStyle::Mica ? 6.0f : ph * 0.5f));
     if (g_ui_style != UiStyle::Minimal) {
-        const float ox = (g_ui_style == UiStyle::Classic) ? 3.0f : 0.0f;
+        const float ox = (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) ? 3.0f : 0.0f;
         dl->AddRectFilled(ImVec2(p0.x + ox, p0.y + 3.0f), ImVec2(p1.x + ox, p1.y + 5.0f),
                           IM_COL32(0, 0, 0, (int)(alpha * 78.0f)), rad);
     }
@@ -1020,14 +1021,29 @@ static void draw_styled_well(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
                              const AskTheme &theme, bool focused = false)
 {
     switch (g_ui_style) {
-    case UiStyle::Classic:
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 0.0f);
+    case UiStyle::Platinum:
+        dl->AddRectFilled(p0, p1, u32(theme.is_light ? rgb_hex(0xFFFFFF) : theme.well_bg), 0.0f);
         draw_bevel_3d(dl, p0, p1, false, theme.is_light, 2.0f);
+        dl->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
+                    u32(focused ? theme.accent : (theme.is_light ? rgb_hex(0x4A5568) : rgb_hex(0x0A0D12))),
+                    0.0f, 0, focused ? 1.6f : 1.0f);
+        break;
+    case UiStyle::Cube: {
+        const ImVec4 face = theme.is_light ? rgb_hex(0xEFEFEF) : rgb_hex(0x16181D);
+        dl->AddRectFilled(p0, p1, u32(face), 0.0f);
+        /* Crisp 2-tone workstation chiseled recessed well */
+        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + 2.0f), IM_COL32(0, 0, 0, 210));
+        dl->AddRectFilled(p0, ImVec2(p0.x + 2.0f, p1.y), IM_COL32(0, 0, 0, 210));
+        dl->AddRectFilled(ImVec2(p0.x, p1.y - 2.0f), p1,
+                          theme.is_light ? IM_COL32(255, 255, 255, 240) : IM_COL32(160, 168, 180, 95));
+        dl->AddRectFilled(ImVec2(p1.x - 2.0f, p0.y), p1,
+                          theme.is_light ? IM_COL32(255, 255, 255, 240) : IM_COL32(160, 168, 180, 95));
         if (focused) {
             dl->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
                         u32(theme.accent), 0.0f, 0, 1.5f);
         }
         break;
+    }
     case UiStyle::Neon: {
         const ImVec4 edge = focused ? theme.accent2 : with_alpha(theme.accent, theme.is_light ? 0.72f : 0.55f);
         const ImVec4 well_fill = theme.is_light ? with_alpha(rgb_hex(0xF5FAFF), 0.96f)
@@ -1044,16 +1060,23 @@ static void draw_styled_well(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
         dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p1.y),
                     u32(with_alpha(theme.border, 0.45f)), 1.0f);
         break;
-    case UiStyle::Modern:
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 7.0f);
-        dl->AddRect(p0, p1, u32(focused ? with_alpha(theme.accent, 0.80f) : theme.border),
-                    7.0f, 0, focused ? 1.4f : 1.0f);
+    case UiStyle::Mica:
+        /* Fluent / Mica card well: clean 6px layer surface with subtle hairline stroke + bottom focus underline */
+        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.surface, theme.is_light ? 0.92f : 0.72f)), 6.0f);
+        dl->AddRect(p0, p1, u32(with_alpha(theme.border, 0.78f)), 6.0f, 0, 1.0f);
+        if (focused) {
+            dl->AddRectFilled(ImVec2(p0.x + 2.0f, p1.y - 2.5f), ImVec2(p1.x - 2.0f, p1.y),
+                              u32(theme.accent), 1.5f);
+        }
         break;
-    case UiStyle::Glass:
+    case UiStyle::Aqua:
     default:
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 12.0f);
-        dl->AddRect(p0, p1, u32(focused ? with_alpha(theme.accent, 0.72f) : theme.border),
-                    12.0f, 0, focused ? 1.4f : 1.0f);
+        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.well_bg, theme.is_light ? 0.64f : 0.56f)), 16.0f);
+        dl->AddRect(p0, p1,
+                    u32(focused ? with_alpha(theme.accent, 0.82f)
+                                : (theme.is_light ? with_alpha(rgb_hex(0xFFFFFF), 0.75f)
+                                                  : with_alpha(rgb_hex(0xFFFFFF), 0.16f))),
+                    16.0f, 0, focused ? 1.5f : 1.1f);
         break;
     }
 }
@@ -1062,11 +1085,21 @@ static void draw_styled_focus_row(ImDrawList *dl, ImVec2 p0, ImVec2 p1, const As
 {
     const float h = p1.y - p0.y;
     switch (g_ui_style) {
-    case UiStyle::Classic:
-        /* Solid workstation selection bar with sharp 0px corners */
-        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.accent, theme.is_light ? 0.24f : 0.34f)), 0.0f);
-        dl->AddRect(p0, p1, u32(theme.accent), 0.0f, 0, 1.5f);
+    case UiStyle::Platinum:
+        /* Retro Platinum solid saturated highlight bar with crisp 1px dark frame */
+        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.accent, theme.is_light ? 0.28f : 0.38f)), 0.0f);
+        dl->AddRect(p0, p1, u32(theme.accent), 0.0f, 0, 1.4f);
         break;
+    case UiStyle::Cube: {
+        /* Workstation sharp 0px high-contrast selection bar with chiseled top/bottom hairline */
+        const ImVec4 fill = theme.is_light ? rgb_hex(0xFFFFFF) : with_alpha(theme.accent, 0.30f);
+        dl->AddRectFilled(p0, p1, u32(fill), 0.0f);
+        dl->AddRect(p0, p1, u32(theme.is_light ? rgb_hex(0x000000) : rgb_hex(0xD8DDE6)), 0.0f, 0, 1.5f);
+        /* Classic workstation left diamond/square indicator tick */
+        dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + 5.0f, p1.y),
+                          u32(theme.is_light ? rgb_hex(0x000000) : theme.accent), 0.0f);
+        break;
+    }
     case UiStyle::Neon: {
         /* Laser-beam HUD highlight with glowing top/bottom rails + chevron */
         draw_chamfer_poly(dl, p0, p1, 6.0f, u32(with_alpha(theme.accent2, 0.16f)),
@@ -1090,18 +1123,28 @@ static void draw_styled_focus_row(ImDrawList *dl, ImVec2 p0, ImVec2 p1, const As
                           u32(theme.accent), 0.0f);
         break;
     }
-    case UiStyle::Modern:
-        dl->AddRectFilled(p0, p1, u32(theme.surface_active), 6.0f);
-        dl->AddRect(p0, p1, u32(with_alpha(theme.accent, 0.72f)), 6.0f, 0, 1.2f);
-        break;
-    case UiStyle::Glass:
-    default:
-        dl->AddRectFilled(p0, p1, u32(theme.surface_active), 9.0f);
-        dl->AddRect(p0, p1, u32(with_alpha(theme.accent, 0.68f)), 9.0f, 0, 1.2f);
-        dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + h * 0.20f),
-                          ImVec2(p0.x + 6.5f, p0.y + h * 0.80f),
+    case UiStyle::Mica:
+        /* Signature Fluent navigation highlight: subtle 5px fill + iconic 3px short centered accent pill */
+        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.surface_active, theme.is_light ? 0.90f : 0.86f)), 5.0f);
+        dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + h * 0.24f),
+                          ImVec2(p0.x + 5.5f, p0.y + h * 0.76f),
                           u32(theme.accent), 2.0f);
         break;
+    case UiStyle::Aqua:
+    default: {
+        /* Liquid-glass capsule with bright top specular highlight */
+        const float r = 14.0f;
+        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.surface_active, 0.76f)), r);
+        dl->AddRectFilledMultiColor(
+            ImVec2(p0.x + r * 0.5f, p0.y + 1.0f),
+            ImVec2(p1.x - r * 0.5f, p0.y + h * 0.50f),
+            IM_COL32(255, 255, 255, theme.is_light ? 110 : 32),
+            IM_COL32(255, 255, 255, theme.is_light ? 110 : 32),
+            IM_COL32(255, 255, 255, 0),
+            IM_COL32(255, 255, 255, 0));
+        dl->AddRect(p0, p1, u32(with_alpha(theme.accent2, 0.78f)), r, 0, 1.4f);
+        break;
+    }
     }
 }
 
@@ -1110,8 +1153,9 @@ static void draw_styled_search_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
 {
     const float h = p1.y - p0.y;
     switch (g_ui_style) {
-    case UiStyle::Classic:
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 0.0f);
+    case UiStyle::Platinum:
+    case UiStyle::Cube:
+        dl->AddRectFilled(p0, p1, u32(theme.is_light ? rgb_hex(0xFFFFFF) : theme.well_bg), 0.0f);
         draw_bevel_3d(dl, p0, p1, false, theme.is_light, 2.0f);
         if (active) {
             dl->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
@@ -1131,15 +1175,19 @@ static void draw_styled_search_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
         dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p1.y),
                     u32(active ? theme.accent : with_alpha(theme.border, 0.70f)), active ? 1.8f : 1.0f);
         break;
-    case UiStyle::Modern:
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 6.0f);
-        dl->AddRect(p0, p1, u32(active ? theme.accent : theme.border), 6.0f, 0, active ? 1.5f : 1.0f);
+    case UiStyle::Mica:
+        /* Fluent input box with signature bottom accent underline */
+        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 5.0f);
+        dl->AddRect(p0, p1, u32(theme.border), 5.0f, 0, 1.0f);
+        dl->AddRectFilled(ImVec2(p0.x + 2.0f, p1.y - (active ? 2.5f : 1.5f)),
+                          ImVec2(p1.x - 2.0f, p1.y),
+                          u32(active ? theme.accent : with_alpha(theme.text_muted, 0.55f)), 1.0f);
         break;
-    case UiStyle::Glass:
+    case UiStyle::Aqua:
     default:
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), h * 0.5f);
-        dl->AddRect(p0, p1, u32(active ? with_alpha(theme.accent, 0.85f) : theme.border),
-                    h * 0.5f, 0, active ? 1.6f : 1.0f);
+        dl->AddRectFilled(p0, p1, u32(with_alpha(theme.well_bg, 0.65f)), h * 0.5f);
+        dl->AddRect(p0, p1, u32(active ? with_alpha(theme.accent2, 0.85f) : with_alpha(rgb_hex(0xFFFFFF), 0.25f)),
+                    h * 0.5f, 0, active ? 1.6f : 1.1f);
         break;
     }
 }
@@ -1161,12 +1209,22 @@ static void draw_styled_button(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
     const ImVec4 bg = hovered ? theme.surface_hover : theme.surface;
     const ImVec4 bd = hovered ? with_alpha(theme.accent, 0.72f) : theme.border;
     switch (g_ui_style) {
-    case UiStyle::Classic:
+    case UiStyle::Platinum:
+        /* Rounded-square Platinum raised 3D bevel button */
+        dl->AddRectFilled(p0, p1, u32(theme.is_light ? rgb_hex(0xE8EBF0) : bg), 4.0f);
+        dl->AddLine(ImVec2(p0.x + 2.0f, p0.y + 1.5f), ImVec2(p1.x - 2.0f, p0.y + 1.5f),
+                    IM_COL32(255, 255, 255, theme.is_light ? 235 : 75), 1.5f);
+        dl->AddLine(ImVec2(p0.x + 2.0f, p1.y - 1.5f), ImVec2(p1.x - 2.0f, p1.y - 1.5f),
+                    IM_COL32(0, 0, 0, theme.is_light ? 75 : 170), 1.5f);
+        dl->AddRect(p0, p1, u32(theme.is_light ? rgb_hex(0x2D3748) : rgb_hex(0x000000)), 4.0f, 0, 1.2f);
+        break;
+    case UiStyle::Cube:
+        /* Sharp 0px chiseled workstation button */
         dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f),
-                          IM_COL32(0, 0, 0, 90), 0.0f);
-        dl->AddRectFilled(p0, p1, u32(bg), 0.0f);
+                          IM_COL32(0, 0, 0, 115), 0.0f);
+        dl->AddRectFilled(p0, p1, u32(theme.is_light ? rgb_hex(0xD4D6DA) : bg), 0.0f);
         draw_bevel_3d(dl, p0, p1, true, theme.is_light, 2.0f);
-        dl->AddRect(p0, p1, u32(theme.is_light ? rgb_hex(0x334155) : rgb_hex(0x000000)), 0.0f, 0, 1.0f);
+        dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 230), 0.0f, 0, 1.0f);
         break;
     case UiStyle::Neon: {
         const ImVec4 fill = theme.is_light ? with_alpha(rgb_hex(0xF5FAFF), 0.94f)
@@ -1182,27 +1240,34 @@ static void draw_styled_button(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
         }
         dl->AddRect(p0, p1, u32(bd), 4.0f, 0, 1.0f);
         break;
-    case UiStyle::Modern:
-        dl->AddRectFilled(p0, p1, u32(bg), 7.0f);
-        dl->AddRect(p0, p1, u32(bd), 7.0f, 0, 1.0f);
+    case UiStyle::Mica:
+        /* Fluent secondary button: 5px radius, crisp hairline rim + subtle bottom bevel catch */
+        dl->AddRectFilled(p0, p1, u32(bg), 5.0f);
+        dl->AddRect(p0, p1, u32(bd), 5.0f, 0, 1.0f);
+        dl->AddLine(ImVec2(p0.x + 3.0f, p1.y - 0.5f), ImVec2(p1.x - 3.0f, p1.y - 0.5f),
+                    IM_COL32(0, 0, 0, theme.is_light ? 35 : 95), 1.2f);
         break;
-    case UiStyle::Glass:
+    case UiStyle::Aqua:
     default: {
-        const float r = std::min((p1.y - p0.y) * 0.5f, 12.0f);
-        dl->AddRectFilled(p0, p1, u32(bg), r);
-        dl->AddRect(p0, p1, u32(bd), r, 0, 1.2f);
+        const float r = (p1.y - p0.y) * 0.5f;
+        dl->AddRectFilled(p0, p1, u32(with_alpha(bg, 0.72f)), r);
+        dl->AddRect(p0, p1, u32(theme.is_light ? with_alpha(rgb_hex(0xFFFFFF), 0.85f)
+                                               : with_alpha(rgb_hex(0xFFFFFF), 0.24f)), r, 0, 1.2f);
         break;
     }
     }
 }
 
-/* Returns horizontal x offset consumed by the style-appropriate header mark (0 for Minimal/Classic) */
+/* Returns horizontal x offset consumed by the style-appropriate header mark */
 static float draw_styled_header_mark(ImDrawList *dl, float x, float y, float h, const AskTheme &theme)
 {
     switch (g_ui_style) {
-    case UiStyle::Classic:
+    case UiStyle::Mica:
+    case UiStyle::Aqua:
+    case UiStyle::Platinum:
+    case UiStyle::Cube:
     case UiStyle::Minimal:
-        /* Clean typography without redundant glowing vertical bars */
+        /* Clean native OS typography without repetitive vertical bars */
         return 0.0f;
     case UiStyle::Neon: {
         /* 45-degree glowing Tron HUD diamond reticle */
@@ -1217,92 +1282,155 @@ static float draw_styled_header_mark(ImDrawList *dl, float x, float y, float h, 
         dl->AddPolyline(d, 4, u32(theme.accent2), ImDrawFlags_Closed, 1.8f);
         return r * 2.0f + 10.0f;
     }
-    case UiStyle::Modern:
-        dl->AddRectFilled(ImVec2(x, y + h * 0.14f), ImVec2(x + 3.0f, y + h * 0.86f),
-                          u32(theme.accent), 1.5f);
-        return 11.0f;
-    case UiStyle::Glass:
-    default:
-        dl->AddRectFilled(ImVec2(x, y + h * 0.10f), ImVec2(x + 4.5f, y + h * 0.90f),
-                          u32(theme.accent), 2.5f);
-        return 14.0f;
     }
+    return 0.0f;
 }
 
 static void compute_glass_card_bounds(ImVec2 wp, ImVec2 ws,
                                       ImVec2 &card_min, ImVec2 &card_max,
                                       float ideal_h = 0.0f)
 {
-    /* Fill horizontally with sleek outer margin; optimize vertically to ideal_h
-     * (clamped cleanly to available height and vertically centered). */
     const float margin_x = (g_ui_style == UiStyle::Minimal)
                                ? clampf(ws.x * 0.028f, 12.0f, 28.0f)
                                : clampf(ws.x * 0.018f, 8.0f, 18.0f);
     const float margin_y = clampf(ws.y * 0.022f, 8.0f, 18.0f);
     const float avail_h = std::max(120.0f, ws.y - margin_y * 2.0f);
+    float tb_h = 0.0f;
+    if (g_ui_style == UiStyle::Mica)          tb_h = 28.0f;
+    else if (g_ui_style == UiStyle::Aqua)     tb_h = 30.0f;
+    else if (g_ui_style == UiStyle::Platinum) tb_h = 26.0f;
+    else if (g_ui_style == UiStyle::Cube)     tb_h = 26.0f;
     float card_h = avail_h;
-    if (ideal_h > 0.0f && ideal_h < avail_h) {
-        card_h = std::max(std::min(avail_h, 220.0f), ideal_h);
+    if (ideal_h > 0.0f && (ideal_h + tb_h) < avail_h) {
+        card_h = std::max(std::min(avail_h, 220.0f), ideal_h + tb_h);
     }
     const float y0 = wp.y + (ws.y - card_h) * 0.5f;
     card_min = ImVec2(wp.x + margin_x, y0);
     card_max = ImVec2(wp.x + ws.x - margin_x, y0 + card_h);
-    /* Classic style reserves a 24px pinstripe titlebar above the inner client rect */
-    if (g_ui_style == UiStyle::Classic && (card_max.y - card_min.y) > 200.0f) {
-        card_min.y += 22.0f;
+    /* Styles with dedicated OS window titlebars reserve top chrome above inner client rect */
+    if (tb_h > 0.0f && (card_max.y - card_min.y) > 200.0f) {
+        card_min.y += tb_h;
     }
 }
 
-/* Style-aware canvas + outer chrome renderer (Modern / Classic / Neon / Minimal / Glass) */
+/* Style-aware canvas + outer OS chrome renderer (Mica / Aqua / Platinum / Cube / Minimal / Neon) */
 static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
                              const AskTheme &theme, ImVec2 &card_min, ImVec2 &card_max,
                              float ideal_h = 0.0f)
 {
     compute_glass_card_bounds(wp, ws, card_min, card_max, ideal_h);
 
-    if (g_ui_style == UiStyle::Classic) {
-        /* Classic Workstation (NeXTSTEP / Classic Mac / BeOS): flat desktop + 3D beveled window + pinstripe titlebar */
-        const ImVec4 desk = theme.is_light ? rgb_hex(0xB8C0CC) : rgb_hex(0x161B24);
+    if (g_ui_style == UiStyle::Platinum) {
+        /* 90s Platinum Chrome: cool desktop + 6-line pinstripe titlebar + close/zoom/collapse gadgets + 3D ridge */
+        const ImVec4 desk = theme.is_light ? rgb_hex(0x9EA8BC) : rgb_hex(0x161B24);
         dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), u32(desk));
-        /* Subtle 2px checkerboard dither texture along top/bottom edge */
-        const ImVec2 win_min(card_min.x, std::max(wp.y + 4.0f, card_min.y - 22.0f));
+        const ImVec2 win_min(card_min.x, std::max(wp.y + 4.0f, card_min.y - 26.0f));
         const ImVec2 win_max(card_max.x, card_max.y);
-        /* Hard classic offset shadow */
-        dl->AddRectFilled(ImVec2(win_min.x + 6.0f, win_min.y + 6.0f),
-                          ImVec2(win_max.x + 6.0f, win_max.y + 6.0f),
-                          IM_COL32(0, 0, 0, theme.is_light ? 72 : 135), 0.0f);
-        /* Main window face */
-        dl->AddRectFilled(win_min, win_max, u32(theme.card_bg), 0.0f);
-        /* Classic horizontal pinstripe titlebar */
+        /* Hard classic offset drop shadow */
+        dl->AddRectFilled(ImVec2(win_min.x + 5.0f, win_min.y + 5.0f),
+                          ImVec2(win_max.x + 5.0f, win_max.y + 5.0f),
+                          IM_COL32(0, 0, 0, theme.is_light ? 88 : 150), 0.0f);
+        /* Main Platinum window face */
+        const ImVec4 plat_face = theme.is_light ? rgb_hex(0xE6E8EC) : theme.card_bg;
+        dl->AddRectFilled(win_min, win_max, u32(plat_face), 0.0f);
         const float tb_h = card_min.y - win_min.y;
-        if (tb_h >= 16.0f) {
+        if (tb_h >= 18.0f) {
             const ImVec2 tb1(win_max.x, win_min.y + tb_h);
-            dl->AddRectFilled(win_min, tb1, u32(theme.surface_active), 0.0f);
-            const ImU32 stripe = u32(with_alpha(theme.border, theme.is_light ? 0.65f : 0.55f));
-            for (float sy = win_min.y + 5.0f; sy < tb1.y - 4.0f; sy += 3.0f) {
-                dl->AddLine(ImVec2(win_min.x + 26.0f, sy), ImVec2(win_max.x - 10.0f, sy), stripe, 1.0f);
+            dl->AddRectFilled(win_min, tb1, u32(theme.is_light ? rgb_hex(0xD6D9E0) : theme.surface_active), 0.0f);
+            /* Iconic 6-line alternating Platinum pinstripes */
+            const ImU32 hi_s = theme.is_light ? IM_COL32(255, 255, 255, 210) : IM_COL32(255, 255, 255, 58);
+            const ImU32 lo_s = theme.is_light ? IM_COL32(115, 122, 138, 195) : IM_COL32(0, 0, 0, 145);
+            for (int r = 0; r < 6; ++r) {
+                const float sy = win_min.y + 5.0f + (float)r * 3.0f;
+                if (sy >= tb1.y - 4.0f) break;
+                dl->AddLine(ImVec2(win_min.x + 30.0f, sy), ImVec2(win_max.x - 52.0f, sy), lo_s, 1.0f);
+                dl->AddLine(ImVec2(win_min.x + 30.0f, sy + 1.0f), ImVec2(win_max.x - 52.0f, sy + 1.0f), hi_s, 1.0f);
             }
-            /* Classic square close box gadget */
-            const ImVec2 cb0(win_min.x + 7.0f, win_min.y + 5.0f);
-            const ImVec2 cb1(cb0.x + tb_h - 10.0f, tb1.y - 5.0f);
-            dl->AddRectFilled(cb0, cb1, u32(theme.card_bg), 0.0f);
+            const float g_sz = tb_h - 10.0f;
+            /* Top-left Close Box */
+            const ImVec2 cb0(win_min.x + 8.0f, win_min.y + 5.0f);
+            const ImVec2 cb1(cb0.x + g_sz, cb0.y + g_sz);
+            dl->AddRectFilled(cb0, cb1, u32(plat_face), 0.0f);
             draw_bevel_3d(dl, cb0, cb1, true, theme.is_light, 1.5f);
+            dl->AddRect(cb0, cb1, IM_COL32(30, 36, 46, 210), 0.0f, 0, 1.0f);
+            /* Top-right Collapse (WindowShade) Box */
+            const ImVec2 sh0(win_max.x - 8.0f - g_sz, win_min.y + 5.0f);
+            const ImVec2 sh1(sh0.x + g_sz, sh0.y + g_sz);
+            dl->AddRectFilled(sh0, sh1, u32(plat_face), 0.0f);
+            draw_bevel_3d(dl, sh0, sh1, true, theme.is_light, 1.5f);
+            dl->AddRect(sh0, sh1, IM_COL32(30, 36, 46, 210), 0.0f, 0, 1.0f);
+            dl->AddLine(ImVec2(sh0.x + 3.0f, (sh0.y + sh1.y) * 0.5f - 1.5f),
+                        ImVec2(sh1.x - 3.0f, (sh0.y + sh1.y) * 0.5f - 1.5f), IM_COL32(45, 52, 66, 210), 1.2f);
+            dl->AddLine(ImVec2(sh0.x + 3.0f, (sh0.y + sh1.y) * 0.5f + 1.5f),
+                        ImVec2(sh1.x - 3.0f, (sh0.y + sh1.y) * 0.5f + 1.5f), IM_COL32(45, 52, 66, 210), 1.2f);
+            /* Top-right Zoom Box (nested upper-left inner square) */
+            const ImVec2 zm0(sh0.x - 5.0f - g_sz, win_min.y + 5.0f);
+            const ImVec2 zm1(zm0.x + g_sz, zm0.y + g_sz);
+            dl->AddRectFilled(zm0, zm1, u32(plat_face), 0.0f);
+            draw_bevel_3d(dl, zm0, zm1, true, theme.is_light, 1.5f);
+            dl->AddRect(zm0, zm1, IM_COL32(30, 36, 46, 210), 0.0f, 0, 1.0f);
+            dl->AddRect(ImVec2(zm0.x + 2.5f, zm0.y + 2.5f),
+                        ImVec2(zm0.x + g_sz * 0.62f, zm0.y + g_sz * 0.62f), IM_COL32(45, 52, 66, 210), 0.0f, 0, 1.0f);
             dl->AddLine(ImVec2(win_min.x, tb1.y), ImVec2(win_max.x, tb1.y),
-                        u32(theme.is_light ? rgb_hex(0x475569) : rgb_hex(0x000000)), 1.5f);
+                        u32(theme.is_light ? rgb_hex(0x334155) : rgb_hex(0x000000)), 1.5f);
         }
         draw_bevel_3d(dl, win_min, win_max, true, theme.is_light, 2.2f);
-        dl->AddRect(win_min, win_max, u32(theme.is_light ? rgb_hex(0x334155) : rgb_hex(0x000000)), 0.0f, 0, 1.0f);
+        dl->AddRect(win_min, win_max, IM_COL32(18, 22, 28, 235), 0.0f, 0, 1.2f);
+        return;
+    }
+
+    if (g_ui_style == UiStyle::Cube) {
+        /* 90s Workstation Cube: slate desk + SOLID JET-BLACK TITLEBAR + miniaturize/close squares + chiseled 0px bevels */
+        const ImVec4 desk = theme.is_light ? rgb_hex(0x555B66) : rgb_hex(0x0E1014);
+        dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), u32(desk));
+        const ImVec2 win_min(card_min.x, std::max(wp.y + 4.0f, card_min.y - 26.0f));
+        const ImVec2 win_max(card_max.x, card_max.y);
+        /* Crisp hard black shadow */
+        dl->AddRectFilled(ImVec2(win_min.x + 6.0f, win_min.y + 6.0f),
+                          ImVec2(win_max.x + 6.0f, win_max.y + 6.0f),
+                          IM_COL32(0, 0, 0, 155), 0.0f);
+        /* Flat neutral grey / charcoal face */
+        const ImVec4 cube_face = theme.is_light ? rgb_hex(0xC8CACF) : rgb_hex(0x21242B);
+        dl->AddRectFilled(win_min, win_max, u32(cube_face), 0.0f);
+        const float tb_h = card_min.y - win_min.y;
+        if (tb_h >= 18.0f) {
+            const ImVec2 tb1(win_max.x, win_min.y + tb_h);
+            /* Iconic SOLID JET-BLACK titlebar */
+            dl->AddRectFilled(win_min, tb1, IM_COL32(0, 0, 0, 255), 0.0f);
+            dl->AddLine(ImVec2(win_min.x + 1.0f, win_min.y + 1.5f), ImVec2(win_max.x - 1.0f, win_min.y + 1.5f),
+                        IM_COL32(92, 96, 108, 180), 1.0f);
+            const float g_sz = tb_h - 8.0f;
+            /* Top-left Miniaturize square gadget */
+            const ImVec2 mn0(win_min.x + 6.0f, win_min.y + 4.0f);
+            const ImVec2 mn1(mn0.x + g_sz, mn0.y + g_sz);
+            dl->AddRectFilled(mn0, mn1, IM_COL32(34, 38, 46, 255), 0.0f);
+            dl->AddRect(mn0, mn1, IM_COL32(180, 186, 198, 220), 0.0f, 0, 1.0f);
+            dl->AddLine(ImVec2(mn0.x + 4.0f, mn1.y - 4.5f), ImVec2(mn1.x - 4.0f, mn1.y - 4.5f),
+                        IM_COL32(235, 240, 248, 235), 1.6f);
+            /* Top-right Close square gadget ('X') */
+            const ImVec2 cl0(win_max.x - 6.0f - g_sz, win_min.y + 4.0f);
+            const ImVec2 cl1(cl0.x + g_sz, cl0.y + g_sz);
+            dl->AddRectFilled(cl0, cl1, IM_COL32(34, 38, 46, 255), 0.0f);
+            dl->AddRect(cl0, cl1, IM_COL32(180, 186, 198, 220), 0.0f, 0, 1.0f);
+            dl->AddLine(ImVec2(cl0.x + 4.0f, cl0.y + 4.0f), ImVec2(cl1.x - 4.0f, cl1.y - 4.0f),
+                        IM_COL32(235, 240, 248, 235), 1.5f);
+            dl->AddLine(ImVec2(cl1.x - 4.0f, cl0.y + 4.0f), ImVec2(cl0.x + 4.0f, cl1.y - 4.0f),
+                        IM_COL32(235, 240, 248, 235), 1.5f);
+        }
+        /* Sharp 2-tone chiseled bevel around client face */
+        draw_bevel_3d(dl, ImVec2(win_min.x, card_min.y), win_max, true, theme.is_light, 2.0f);
+        dl->AddRect(win_min, win_max, IM_COL32(0, 0, 0, 255), 0.0f, 0, 1.5f);
         return;
     }
 
     if (g_ui_style == UiStyle::Neon) {
-        /* Tron Legacy / Lightcycle HUD (Dark Void on dark themes; ISO Clean Room on light theme) */
+        /* Perspective Grid HUD (Dark Void on dark themes; Clean Room on light theme) */
         const ImVec4 void_top = theme.is_light ? rgb_hex(0xEAF2FC) : rgb_hex(0x02040A);
         const ImVec4 void_bot = theme.is_light ? rgb_hex(0xD8E6F7) : rgb_hex(0x050A18);
         dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
                                     u32(void_top), u32(void_top), u32(void_bot), u32(void_bot));
 
-        /* Subtle Tron horizon & perspective grid */
+        /* Subtle horizon & perspective grid */
         const float hor_y = wp.y + ws.y * 0.44f;
         const float cx = wp.x + ws.x * 0.5f;
         const ImU32 gcol = u32(with_alpha(theme.accent2, theme.is_light ? 0.28f : 0.24f));
@@ -1318,15 +1446,12 @@ static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
             const float gy = hor_y + u * (wp.y + ws.y - hor_y);
             dl->AddLine(ImVec2(wp.x, gy), ImVec2(wp.x + ws.x, gy), gcol, 1.0f);
         }
-        /* Subtle CRT scanline texture (dark themes) */
         if (!theme.is_light) {
             const ImU32 scan = IM_COL32(0, 0, 0, 26);
             for (float sy = wp.y; sy < wp.y + ws.y; sy += 4.0f) {
                 dl->AddLine(ImVec2(wp.x, sy), ImVec2(wp.x + ws.x, sy), scan, 1.0f);
             }
         }
-
-        /* 45-degree chamfered octagonal HUD card with 3-pass additive neon bloom */
         const float ch = 18.0f;
         const ImVec4 panel_bg = with_alpha(theme.is_light ? rgb_hex(0xF8FBFF) : rgb_hex(0x060B17), 0.95f);
         draw_chamfer_poly(dl, card_min, card_max, ch, u32(panel_bg), u32(with_alpha(theme.accent2, 0.14f)), 7.5f);
@@ -1338,7 +1463,7 @@ static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
     }
 
     if (g_ui_style == UiStyle::Minimal) {
-        /* Swiss / Dieter Rams Editorial: pure flat matte canvas, ZERO card box, ZERO shadow, hairline rules only */
+        /* Swiss Editorial: pure flat matte canvas, ZERO card box, ZERO shadow, hairline rules only */
         const ImVec4 canvas = theme.is_light ? rgb_hex(0xF8F8F6) : theme.bg_bot;
         dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), u32(canvas));
         dl->AddLine(ImVec2(card_min.x, card_min.y), ImVec2(card_max.x, card_min.y),
@@ -1348,55 +1473,108 @@ static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
         return;
     }
 
-    if (g_ui_style == UiStyle::Modern) {
-        /* Clean Linear / Flat Matte: zero radial glow orbs, crisp 8px matte surface */
-        dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), u32(theme.bg_bot));
-        const float radius = 8.0f;
-        dl->AddRectFilled(ImVec2(card_min.x, card_min.y + 4.0f),
-                          ImVec2(card_max.x, card_max.y + 6.0f),
-                          IM_COL32(0, 0, 0, theme.is_light ? 18 : 48), radius);
-        dl->AddRectFilled(card_min, card_max, u32(theme.card_bg), radius);
-        dl->AddRect(card_min, card_max, u32(theme.card_border), radius, 0, 1.0f);
+    if (g_ui_style == UiStyle::Mica) {
+        /* Mica Fluent: softly tinted backdrop + 8px elevated card + right-aligned caption strip (— □ ×) */
+        const ImVec4 mica_top = lerp_col(theme.bg_top, theme.accent, theme.is_light ? 0.05f : 0.06f);
+        const ImVec4 mica_bot = lerp_col(theme.bg_bot, theme.accent2, theme.is_light ? 0.03f : 0.04f);
+        dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
+                                    u32(mica_top), u32(mica_top), u32(mica_bot), u32(mica_bot));
+        const ImVec2 win_min(card_min.x, std::max(wp.y + 4.0f, card_min.y - 28.0f));
+        const ImVec2 win_max(card_max.x, card_max.y);
+        const float radius = 9.0f;
+        /* Soft Fluent ambient shadow */
+        for (int s = 3; s >= 1; --s) {
+            const float pad = (float)s * 3.0f;
+            dl->AddRectFilled(ImVec2(win_min.x - pad * 0.3f, win_min.y + pad * 0.7f),
+                              ImVec2(win_max.x + pad * 0.3f, win_max.y + pad * 1.1f),
+                              IM_COL32(0, 0, 0, theme.is_light ? 12 : 26), radius + pad * 0.3f);
+        }
+        const ImVec4 mica_card = lerp_col(theme.card_bg, theme.accent, theme.is_light ? 0.02f : 0.04f);
+        dl->AddRectFilled(win_min, win_max, u32(mica_card), radius);
+        /* Crisp right-aligned 3-icon window caption strip (minimize, maximize, close) */
+        const float tb_h = card_min.y - win_min.y;
+        if (tb_h >= 20.0f) {
+            const float cy = win_min.y + tb_h * 0.5f;
+            const ImU32 cap_col = u32(with_alpha(theme.text_muted, 0.85f));
+            const float rx = win_max.x - 18.0f;
+            /* Close '×' */
+            dl->AddLine(ImVec2(rx - 4.5f, cy - 4.5f), ImVec2(rx + 4.5f, cy + 4.5f), cap_col, 1.3f);
+            dl->AddLine(ImVec2(rx + 4.5f, cy - 4.5f), ImVec2(rx - 4.5f, cy + 4.5f), cap_col, 1.3f);
+            /* Maximize '□' */
+            const float mx = rx - 32.0f;
+            dl->AddRect(ImVec2(mx - 4.5f, cy - 4.5f), ImVec2(mx + 4.5f, cy + 4.5f), cap_col, 1.2f, 0, 1.2f);
+            /* Minimize '—' */
+            const float nx = mx - 32.0f;
+            dl->AddLine(ImVec2(nx - 5.0f, cy), ImVec2(nx + 5.0f, cy), cap_col, 1.3f);
+            /* Subtle titlebar bottom separator */
+            dl->AddLine(ImVec2(win_min.x + 1.0f, card_min.y), ImVec2(win_max.x - 1.0f, card_min.y),
+                        u32(with_alpha(theme.border, 0.45f)), 1.0f);
+        }
+        dl->AddRect(win_min, win_max, u32(theme.card_border), radius, 0, 1.0f);
         return;
     }
 
-    /* Glass (original frosted ambient-glow aesthetic) */
+    /* Aqua (Liquid Glass: smooth 18-ring aurora bokeh + translucent frosted sheet + 3-dot left toolbar) */
     dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
-                                u32(theme.bg_top), u32(theme.bg_top),
-                                u32(theme.bg_bot), u32(theme.bg_bot));
-    const float glow_r = std::max(ws.x, ws.y) * 0.42f;
-    const ImVec2 g1(wp.x + ws.x * 0.16f, wp.y + ws.y * 0.08f);
-    const ImVec2 g2(wp.x + ws.x * 0.88f, wp.y + ws.y * 0.92f);
-    const float base_a = theme.is_light ? 0.045f : 0.032f;
-    for (int i = 4; i >= 1; --i) {
-        const float frac = (float)i / 4.0f;
-        const float a = base_a * (1.25f - frac);
-        dl->AddCircleFilled(g1, glow_r * frac, u32(with_alpha(theme.accent, a)), 48);
-        dl->AddCircleFilled(g2, glow_r * 0.75f * frac, u32(with_alpha(theme.accent2, a * 0.8f)), 48);
+                                u32(theme.bg_top), u32(lerp_col(theme.bg_top, theme.accent, theme.is_light ? 0.08f : 0.14f)),
+                                u32(lerp_col(theme.bg_bot, theme.accent2, theme.is_light ? 0.08f : 0.12f)), u32(theme.bg_bot));
+    const float glow_r = std::max(ws.x, ws.y) * 0.46f;
+    const ImVec2 g1(wp.x + ws.x * 0.14f, wp.y + ws.y * 0.12f);
+    const ImVec2 g2(wp.x + ws.x * 0.86f, wp.y + ws.y * 0.86f);
+    const ImVec2 g3(wp.x + ws.x * 0.62f, wp.y + ws.y * 0.18f);
+    const float base_a = theme.is_light ? 0.024f : 0.020f;
+    const int rings = 18;
+    for (int i = rings; i >= 1; --i) {
+        const float frac = (float)i / (float)rings;
+        const float a = base_a * (1.15f - frac * 0.65f);
+        dl->AddCircleFilled(g1, glow_r * frac, u32(with_alpha(theme.accent, a)), 56);
+        dl->AddCircleFilled(g2, glow_r * 0.82f * frac, u32(with_alpha(theme.accent2, a * 0.95f)), 56);
+        dl->AddCircleFilled(g3, glow_r * 0.54f * frac,
+                            u32(with_alpha(lerp_col(theme.accent, theme.accent2, 0.5f), a * 0.68f)), 56);
     }
-    const float radius = 14.0f;
-    if (!theme.is_light) {
-        for (int s = 3; s >= 1; --s) {
-            const float pad = (float)s * 3.0f;
-            dl->AddRectFilled(ImVec2(card_min.x - pad * 0.5f, card_min.y + pad * 0.6f),
-                              ImVec2(card_max.x + pad * 0.5f, card_max.y + pad * 1.1f),
-                              IM_COL32(0, 0, 0, 22), radius + pad * 0.4f);
-        }
-    } else {
-        for (int s = 3; s >= 1; --s) {
-            const float pad = (float)s * 2.5f;
-            dl->AddRectFilled(ImVec2(card_min.x - pad * 0.4f, card_min.y + pad * 0.6f),
-                              ImVec2(card_max.x + pad * 0.4f, card_max.y + pad * 1.0f),
-                              IM_COL32(15, 23, 42, 11), radius + pad * 0.3f);
-        }
+    const ImVec2 win_min(card_min.x, std::max(wp.y + 4.0f, card_min.y - 30.0f));
+    const ImVec2 win_max(card_max.x, card_max.y);
+    const float radius = 20.0f;
+    for (int s = 4; s >= 1; --s) {
+        const float pad = (float)s * 3.5f;
+        dl->AddRectFilled(ImVec2(win_min.x - pad * 0.4f, win_min.y + pad * 0.7f),
+                          ImVec2(win_max.x + pad * 0.4f, win_max.y + pad * 1.2f),
+                          IM_COL32(0, 0, 0, theme.is_light ? 14 : 28), radius + pad * 0.4f);
     }
-    dl->AddRectFilled(card_min, card_max, u32(theme.card_bg), radius);
-    const ImVec2 sheen_p0(card_min.x + radius, card_min.y + 1.0f);
-    const ImVec2 sheen_p1(card_max.x - radius, card_min.y + 2.2f);
-    const ImU32 sheen_hi = theme.is_light ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 38);
-    const ImU32 sheen_lo = theme.is_light ? IM_COL32(255, 255, 255, 0) : IM_COL32(255, 255, 255, 0);
-    dl->AddRectFilledMultiColor(sheen_p0, sheen_p1, sheen_hi, sheen_hi, sheen_lo, sheen_lo);
-    dl->AddRect(card_min, card_max, u32(theme.card_border), radius, 0, 1.2f);
+    /* Translucent frosted glass panel */
+    dl->AddRectFilled(win_min, win_max,
+                      u32(with_alpha(theme.card_bg, theme.is_light ? 0.76f : 0.68f)), radius);
+    /* Top frosted glass specular reflection gradient */
+    dl->AddRectFilledMultiColor(
+        ImVec2(win_min.x + radius * 0.6f, win_min.y + 1.0f),
+        ImVec2(win_max.x - radius * 0.6f, win_min.y + std::min(76.0f, (win_max.y - win_min.y) * 0.22f)),
+        IM_COL32(255, 255, 255, theme.is_light ? 135 : 28),
+        IM_COL32(255, 255, 255, theme.is_light ? 135 : 28),
+        IM_COL32(255, 255, 255, 0),
+        IM_COL32(255, 255, 255, 0));
+    /* Left-aligned iconic 3 colored circular traffic-light controls */
+    const float tb_h = card_min.y - win_min.y;
+    if (tb_h >= 20.0f) {
+        const float cy = win_min.y + tb_h * 0.56f;
+        const float r_dot = 6.0f;
+        const ImU32 cols[3] = {
+            IM_COL32(255, 95, 87, 245),
+            IM_COL32(254, 188, 46, 245),
+            IM_COL32(40, 200, 64, 245)
+        };
+        for (int d = 0; d < 3; ++d) {
+            const float dx = win_min.x + 20.0f + (float)d * 20.0f;
+            dl->AddCircleFilled(ImVec2(dx, cy), r_dot, cols[d], 20);
+            dl->AddCircle(ImVec2(dx, cy), r_dot, IM_COL32(0, 0, 0, 48), 20, 1.0f);
+        }
+        dl->AddLine(ImVec2(win_min.x + 14.0f, card_min.y), ImVec2(win_max.x - 14.0f, card_min.y),
+                    IM_COL32(255, 255, 255, theme.is_light ? 140 : 28), 1.0f);
+    }
+    const ImU32 glass_rim = theme.is_light ? IM_COL32(255, 255, 255, 235) : IM_COL32(255, 255, 255, 76);
+    dl->AddRect(win_min, win_max, glass_rim, radius, 0, 1.6f);
+    dl->AddRect(ImVec2(win_min.x + 1.5f, win_min.y + 1.5f),
+                ImVec2(win_max.x - 1.5f, win_max.y - 1.5f),
+                u32(with_alpha(theme.accent2, 0.22f)), radius - 1.5f, 0, 1.0f);
 }
 
 /* Bake the static backdrop ONCE per (w, h, card_h, theme_idx, style_idx) into an opaque
@@ -1502,9 +1680,11 @@ static float draw_keycap(ImDrawList *dl, ImFont *font, float font_sz,
                     u32(highlighted ? theme.accent : theme.heading), label);
         return w;
     }
-    if (g_ui_style == UiStyle::Classic) {
-        dl->AddRectFilled(p0, p1, u32(highlighted ? with_alpha(theme.accent, 0.28f) : theme.surface), 0.0f);
+    if (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) {
+        const float r = (g_ui_style == UiStyle::Platinum) ? 3.0f : 0.0f;
+        dl->AddRectFilled(p0, p1, u32(highlighted ? with_alpha(theme.accent, 0.28f) : theme.surface), r);
         draw_bevel_3d(dl, p0, p1, true, theme.is_light, 1.5f);
+        dl->AddRect(p0, p1, IM_COL32(0, 0, 0, theme.is_light ? 130 : 210), r, 0, 1.0f);
         dl->AddText(font, font_sz, ImVec2(p0.x + (w - tsz.x) * 0.5f, p0.y + (h - tsz.y) * 0.5f), u32(fg), label);
         return w;
     }
@@ -1518,8 +1698,8 @@ static float draw_keycap(ImDrawList *dl, ImFont *font, float font_sz,
         return w;
     }
 
-    const float r = (g_ui_style == UiStyle::Modern) ? 4.0f : clampf(h * 0.28f, 4.0f, 7.0f);
-    if (g_ui_style == UiStyle::Glass) {
+    const float r = (g_ui_style == UiStyle::Mica) ? 4.0f : clampf(h * 0.28f, 4.0f, 7.0f);
+    if (g_ui_style == UiStyle::Aqua) {
         dl->AddRectFilled(ImVec2(p0.x, p0.y + 1.5f), ImVec2(p1.x, p1.y + 1.5f),
                           theme.is_light ? IM_COL32(15, 23, 42, 24) : IM_COL32(0, 0, 0, 75), r);
     }
@@ -1545,7 +1725,7 @@ static float draw_pill_badge(ImDrawList *dl, ImFont *font, float font_sz,
         dl->AddText(font, font_sz, ImVec2(pos.x + pad_x, pos.y + (h - tsz.y) * 0.5f), u32(fg), text);
         return w;
     }
-    if (g_ui_style == UiStyle::Classic) {
+    if (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) {
         dl->AddRectFilled(pos, p1, u32(bg), 0.0f);
         draw_bevel_3d(dl, pos, p1, false, false, 1.4f);
         dl->AddText(font, font_sz, ImVec2(pos.x + pad_x, pos.y + (h - tsz.y) * 0.5f), u32(fg), text);
@@ -1559,7 +1739,7 @@ static float draw_pill_badge(ImDrawList *dl, ImFont *font, float font_sz,
         dl->AddText(font, font_sz, ImVec2(pos.x + pad_x, pos.y + (h - tsz.y) * 0.5f), u32(fg), text);
         return w;
     }
-    const float r = (g_ui_style == UiStyle::Modern) ? 5.0f : (h * 0.5f);
+    const float r = (g_ui_style == UiStyle::Mica) ? 5.0f : (h * 0.5f);
     dl->AddRectFilled(pos, p1, u32(bg), r);
     if (border.w > 0.01f) {
         dl->AddRect(pos, p1, u32(border), r, 0, 1.0f);
@@ -1578,46 +1758,78 @@ static void draw_liquid_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float frac,
     const float h = p1.y - p0.y;
     if (w <= 2.0f || h <= 2.0f) return;
 
-    /* Style-specific rendering for Classic / Neon / Minimal / Modern */
-    if (g_ui_style == UiStyle::Classic) {
+    if (g_ui_style == UiStyle::Platinum) {
         if (!draw_track) {
-            /* Chunky 3D beveled pushbutton with hard drop shadow */
-            dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f),
-                              IM_COL32(0, 0, 0, 115), 0.0f);
-            dl->AddRectFilled(p0, p1, u32(col_l), 0.0f);
-            draw_bevel_3d(dl, p0, p1, true, theme.is_light, 2.2f);
-            dl->AddRect(p0, p1, u32(theme.is_light ? rgb_hex(0x1E293B) : rgb_hex(0x000000)), 0.0f, 0, 1.0f);
+            /* Legendary Platinum double-ringed default pushbutton! */
+            const ImVec2 o0(p0.x - 3.5f, p0.y - 3.5f);
+            const ImVec2 o1(p1.x + 3.5f, p1.y + 3.5f);
+            dl->AddRect(o0, o1, u32(theme.is_light ? rgb_hex(0x2D3748) : rgb_hex(0x94A3B8)), 7.0f, 0, 2.2f);
+            dl->AddRectFilled(p0, p1, u32(col_l), 4.0f);
+            dl->AddLine(ImVec2(p0.x + 3.0f, p0.y + 1.5f), ImVec2(p1.x - 3.0f, p0.y + 1.5f),
+                        IM_COL32(255, 255, 255, 165), 1.5f);
+            dl->AddLine(ImVec2(p0.x + 3.0f, p1.y - 1.5f), ImVec2(p1.x - 3.0f, p1.y - 1.5f),
+                        IM_COL32(0, 0, 0, 110), 1.5f);
+            dl->AddRect(p0, p1, IM_COL32(18, 22, 28, 225), 4.0f, 0, 1.2f);
             return;
         }
-        /* Sunken 3D trough + segmented retro blocks */
+        /* Sunken 3D Platinum trough + diagonal barber-pole striped progress bar */
         dl->AddRectFilled(p0, p1, u32(theme.well_bg), 0.0f);
         draw_bevel_3d(dl, p0, p1, false, theme.is_light, 1.8f);
+        const float fx1 = p0.x + 2.0f + std::max(0.0f, (w - 4.0f) * frac);
+        if (fx1 > p0.x + 4.0f) {
+            dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(fx1, p1.y - 2.0f), true);
+            dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(fx1, p1.y - 2.0f), u32(col_l));
+            const float phase = active ? std::fmod(now_sec * 36.0f, 16.0f) : 0.0f;
+            for (float sx = p0.x - h + phase; sx < fx1 + h; sx += 16.0f) {
+                dl->AddLine(ImVec2(sx, p1.y), ImVec2(sx + h * 0.8f, p0.y),
+                            IM_COL32(255, 255, 255, 72), 4.0f);
+            }
+            dl->PopClipRect();
+        }
+        return;
+    }
+
+    if (g_ui_style == UiStyle::Cube) {
+        if (!draw_track) {
+            /* Sharp 0px chiseled workstation pushbutton + tiny corner return-key glyph */
+            dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f),
+                              IM_COL32(0, 0, 0, 130), 0.0f);
+            dl->AddRectFilled(p0, p1, u32(col_l), 0.0f);
+            draw_bevel_3d(dl, p0, p1, true, theme.is_light, 2.2f);
+            dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 240), 0.0f, 0, 1.2f);
+            /* Tiny classic return-key arrow on the right edge */
+            if (w >= 90.0f) {
+                const float rx = p1.x - 11.0f;
+                const float cy = (p0.y + p1.y) * 0.5f;
+                ImVec2 ret[3] = { ImVec2(rx, cy - 4.0f), ImVec2(rx, cy + 2.5f), ImVec2(rx - 6.0f, cy + 2.5f) };
+                dl->AddPolyline(ret, 3, u32(with_alpha(theme.accent_text, 0.72f)), ImDrawFlags_None, 1.4f);
+            }
+            return;
+        }
+        /* Sunken 0px chiseled trough + solid workstation progress bar */
+        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 0.0f);
+        draw_bevel_3d(dl, p0, p1, false, theme.is_light, 2.0f);
         const float inner_w = std::max(0.0f, (w - 6.0f) * frac);
-        const float seg_w = std::max(8.0f, h * 0.65f);
-        const float seg_gap = 3.0f;
-        for (float sx = p0.x + 3.0f; sx + 4.0f < p0.x + 3.0f + inner_w; sx += seg_w + seg_gap) {
-            const float ex = std::min(p0.x + 3.0f + inner_w, sx + seg_w);
-            dl->AddRectFilled(ImVec2(sx, p0.y + 3.0f), ImVec2(ex, p1.y - 3.0f), u32(col_l), 0.0f);
+        if (inner_w > 2.0f) {
+            dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + 3.0f),
+                              ImVec2(p0.x + 3.0f + inner_w, p1.y - 3.0f), u32(col_l), 0.0f);
         }
         return;
     }
 
     if (g_ui_style == UiStyle::Neon) {
         if (!draw_track) {
-            /* Chamfered octagonal Tron action button with additive glow */
             draw_chamfer_poly(dl, p0, p1, 8.0f, u32(with_alpha(col_l, 0.90f)),
                               u32(with_alpha(col_r, 0.30f)), 5.0f);
             draw_chamfer_poly(dl, p0, p1, 8.0f, 0, u32(col_r), 1.6f);
             return;
         }
-        /* Chamfered laser energy track + glowing cells */
         const ImVec4 trk = theme.is_light ? rgb_hex(0xE8F1FA) : rgb_hex(0x040814);
         draw_chamfer_poly(dl, p0, p1, 5.0f, u32(trk), u32(with_alpha(col_r, 0.65f)), 1.2f);
         if (frac > 0.002f) {
             const float fx1 = p0.x + std::max(8.0f, w * frac);
             dl->AddRectFilledMultiColor(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(fx1 - 2.0f, p1.y - 2.0f),
                                         u32(col_l), u32(col_r), u32(col_r), u32(col_l));
-            /* Crisp diagonal energy notches */
             const ImU32 cut = theme.is_light ? IM_COL32(232, 241, 250, 180) : IM_COL32(4, 8, 20, 145);
             for (float sx = p0.x + 14.0f; sx < fx1 - 4.0f; sx += 14.0f) {
                 dl->AddLine(ImVec2(sx, p1.y - 2.0f), ImVec2(sx + 5.0f, p0.y + 2.0f), cut, 1.5f);
@@ -1632,11 +1844,9 @@ static void draw_liquid_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float frac,
 
     if (g_ui_style == UiStyle::Minimal) {
         if (!draw_track) {
-            /* Clean flat Swiss action rectangle */
             dl->AddRectFilled(p0, p1, u32(col_l), 4.0f);
             return;
         }
-        /* Razor-thin 4px architectural progress rule */
         const float cy = (p0.y + p1.y) * 0.5f;
         const float th = 4.0f;
         dl->AddRectFilled(ImVec2(p0.x, cy - th * 0.5f), ImVec2(p1.x, cy + th * 0.5f),
@@ -1648,20 +1858,30 @@ static void draw_liquid_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float frac,
         return;
     }
 
-    if (g_ui_style == UiStyle::Modern) {
-        const float r = draw_track ? 4.0f : 7.0f;
-        if (draw_track) {
-            dl->AddRectFilled(p0, p1, u32(theme.well_bg), r);
-            dl->AddRect(p0, p1, u32(with_alpha(theme.border, 0.80f)), r, 0, 1.0f);
+    if (g_ui_style == UiStyle::Mica) {
+        if (!draw_track) {
+            /* Fluent primary button: 5px radius + bright 1px top rim + subtle dark bottom bevel */
+            dl->AddRectFilled(p0, p1, u32(col_l), 5.0f);
+            dl->AddLine(ImVec2(p0.x + 4.0f, p0.y + 1.0f), ImVec2(p1.x - 4.0f, p0.y + 1.0f),
+                        IM_COL32(255, 255, 255, 78), 1.0f);
+            dl->AddLine(ImVec2(p0.x + 4.0f, p1.y - 1.0f), ImVec2(p1.x - 4.0f, p1.y - 1.0f),
+                        IM_COL32(0, 0, 0, 72), 1.2f);
+            return;
         }
+        /* Fluent thin 4px rail progress track */
+        const float cy = (p0.y + p1.y) * 0.5f;
+        const float th = std::min(h, 5.0f);
+        dl->AddRectFilled(ImVec2(p0.x, cy - th * 0.5f), ImVec2(p1.x, cy + th * 0.5f),
+                          u32(with_alpha(theme.border, 0.85f)), th * 0.5f);
         if (frac > 0.002f) {
-            const float fx1 = std::min(p1.x, p0.x + std::max(r * 2.0f, w * frac));
-            dl->AddRectFilled(p0, ImVec2(fx1, p1.y), u32(col_l), r);
+            const float fx1 = std::min(p1.x, p0.x + std::max(th, w * frac));
+            dl->AddRectFilled(ImVec2(p0.x, cy - th * 0.5f), ImVec2(fx1, cy + th * 0.5f),
+                              u32(col_l), th * 0.5f);
         }
         return;
     }
 
-    /* Glass: original liquid-gradient pill bar with shimmer */
+    /* Aqua: liquid-gradient pill bar with shimmer */
     const float r = h * 0.5f;
     const float cy = (p0.y + p1.y) * 0.5f;
     if (draw_track) {
@@ -1730,7 +1950,7 @@ static void draw_comet_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
     const float cx0 = p0.x + u * travel;
     const float cx1 = cx0 + comet_w;
 
-    if (g_ui_style == UiStyle::Classic) {
+    if (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) {
         dl->AddRectFilled(p0, p1, u32(theme.well_bg), 0.0f);
         draw_bevel_3d(dl, p0, p1, false, theme.is_light, 1.8f);
         const float seg_w = std::max(8.0f, h * 0.65f);
@@ -1749,17 +1969,12 @@ static void draw_comet_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
                                     u32(moving_right ? col_r : col_l), u32(moving_right ? col_l : col_r));
         return;
     }
-    if (g_ui_style == UiStyle::Minimal) {
+    if (g_ui_style == UiStyle::Minimal || g_ui_style == UiStyle::Mica) {
         const float cy = (p0.y + p1.y) * 0.5f;
-        dl->AddRectFilled(ImVec2(p0.x, cy - 2.0f), ImVec2(p1.x, cy + 2.0f),
-                          u32(with_alpha(theme.border, 0.55f)), 2.0f);
-        dl->AddRectFilled(ImVec2(cx0, cy - 2.0f), ImVec2(cx1, cy + 2.0f), u32(col_l), 2.0f);
-        return;
-    }
-    if (g_ui_style == UiStyle::Modern) {
-        dl->AddRectFilled(p0, p1, u32(theme.well_bg), 4.0f);
-        dl->AddRect(p0, p1, u32(with_alpha(theme.border, 0.80f)), 4.0f, 0, 1.0f);
-        dl->AddRectFilled(ImVec2(cx0, p0.y), ImVec2(cx1, p1.y), u32(col_l), 4.0f);
+        const float th = (g_ui_style == UiStyle::Mica) ? 5.0f : 4.0f;
+        dl->AddRectFilled(ImVec2(p0.x, cy - th * 0.5f), ImVec2(p1.x, cy + th * 0.5f),
+                          u32(with_alpha(theme.border, 0.65f)), th * 0.5f);
+        dl->AddRectFilled(ImVec2(cx0, cy - th * 0.5f), ImVec2(cx1, cy + th * 0.5f), u32(col_l), th * 0.5f);
         return;
     }
 
@@ -2127,7 +2342,7 @@ static void usage(const char *argv0)
                  "  %s --slider [--min N] [--max N] [--step N] [--value N] [--unit TEXT] [--out FILE] \"Prompt\"\n"
                  "  %s --progress --feed FILE [--indeterminate] [--wait] [--auto-close MS] [--subtitle TEXT] \"Title\"\n"
                  "  Themes: tokyo (default), catppuccin, nord, amber, light.\n"
-                 "  Styles: modern (default), classic, neon, minimal, glass.\n"
+                 "  Styles: mica (default), aqua, platinum, cube, minimal, neon.\n"
                  "  Env: SDL_KITTY_ASK_THEME, SDL_KITTY_ASK_STYLE, SDL_KITTY_ASK_FONT_SIZE (px), SDL_KITTY_ASK_FONT.\n"
                  "  Cancel / Esc: %d\n",
                  argv0, argv0, argv0, argv0, argv0, kExitCancel);
@@ -2302,7 +2517,7 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             cfg->theme = argv[++i];
         } else if (std::strcmp(a, "--style") == 0 || std::strcmp(a, "--ui-style") == 0) {
             if (i + 1 >= argc) {
-                std::fprintf(stderr, "--style requires a style name (modern|classic|neon|minimal|glass)\n");
+                std::fprintf(stderr, "--style requires a style name (mica|aqua|platinum|cube|minimal|neon)\n");
                 return false;
             }
             cfg->ui_style = argv[++i];
@@ -4175,13 +4390,21 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
                 /* Card surface */
                 if (!is_foc) {
-                    const float row_rad = (g_ui_style == UiStyle::Classic || g_ui_style == UiStyle::Neon)
+                    const float row_rad = (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube || g_ui_style == UiStyle::Neon)
                                               ? 0.0f
                                               : (g_ui_style == UiStyle::Minimal ? 3.0f
-                                                 : (g_ui_style == UiStyle::Modern ? 6.0f : 10.0f));
+                                                 : (g_ui_style == UiStyle::Mica ? 5.0f : 12.0f));
                     if (g_ui_style == UiStyle::Minimal) {
                         if (hovered || is_sel) {
                             ldl->AddRectFilled(rp, rp1, u32(with_alpha(theme.accent, is_sel ? 0.08f : 0.05f)), row_rad);
+                        }
+                    } else if (g_ui_style == UiStyle::Mica) {
+                        if (hovered || is_sel) {
+                            ldl->AddRectFilled(rp, rp1, u32(with_alpha(theme.surface_hover, 0.85f)), row_rad);
+                        } else if (k + 1 < vis.size()) {
+                            ldl->AddLine(ImVec2(rp.x + 10.0f, rp1.y + row_gap * 0.5f),
+                                         ImVec2(rp1.x - 10.0f, rp1.y + row_gap * 0.5f),
+                                         u32(with_alpha(theme.border, 0.35f)), 1.0f);
                         }
                     } else if (g_ui_style == UiStyle::Neon) {
                         if (hovered || is_sel) {
@@ -4790,8 +5013,8 @@ static int run_confirm_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const ImVec2 n0(px + bw + gap, y);
         const ImVec2 n1(px + pair_w, y + btn_h);
 
-        /* Sliding outer glow halo under focused button (Glass/Neon only) */
-        if (g_ui_style == UiStyle::Glass) {
+        /* Sliding outer glow halo under focused button (Aqua only) */
+        if (g_ui_style == UiStyle::Aqua) {
             const float halo_x = y0.x + anim_pos * (bw + gap);
             const ImVec4 halo_col = lerp_col(theme.accent, theme.err, anim_pos * 0.65f);
             dl->AddRectFilled(ImVec2(halo_x - 3.0f, y - 3.0f),
@@ -4822,9 +5045,9 @@ static int run_confirm_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const bool n_hov = ImGui::IsItemHovered();
         if (n_hov) focus_yes = false;
         draw_styled_button(dl, n0, n1, theme, false, !focus_yes || n_hov, now_sec);
-        if (!focus_yes && g_ui_style != UiStyle::Classic) {
+        if (!focus_yes && g_ui_style != UiStyle::Platinum && g_ui_style != UiStyle::Cube) {
             const float r = (g_ui_style == UiStyle::Minimal) ? 4.0f
-                            : (g_ui_style == UiStyle::Modern ? 7.0f : std::min(btn_h * 0.5f, 12.0f));
+                            : (g_ui_style == UiStyle::Mica ? 5.0f : (btn_h * 0.5f));
             if (g_ui_style == UiStyle::Neon) {
                 draw_chamfer_poly(dl, n0, n1, 8.0f, 0, u32(with_alpha(theme.err, 0.90f)), 1.8f);
             } else {
@@ -5360,7 +5583,7 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float thumb_r = track_h * 0.85f;
         const float thumb_x = tr0.x + disp_frac * iw;
         const float thumb_y = (tr0.y + tr1.y) * 0.5f;
-        if (g_ui_style == UiStyle::Classic) {
+        if (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) {
             const ImVec2 tp0(thumb_x - thumb_r * 0.72f, thumb_y - thumb_r);
             const ImVec2 tp1(thumb_x + thumb_r * 0.72f, thumb_y + thumb_r);
             dl->AddRectFilled(tp0, tp1, u32(theme.surface), 0.0f);
@@ -5374,8 +5597,13 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             dl->AddConvexPolyFilled(d, 4, u32(theme.is_light ? rgb_hex(0xFFFFFF) : rgb_hex(0x060C1A)));
             dl->AddPolyline(d, 4, u32(with_alpha(theme.accent2, 0.30f)), ImDrawFlags_Closed, 5.0f);
             dl->AddPolyline(d, 4, u32(theme.accent2), ImDrawFlags_Closed, 2.0f);
+        } else if (g_ui_style == UiStyle::Mica) {
+            /* Signature Fluent double-ring circular slider thumb */
+            dl->AddCircleFilled(ImVec2(thumb_x, thumb_y), thumb_r, u32(theme.surface), 32);
+            dl->AddCircle(ImVec2(thumb_x, thumb_y), thumb_r, u32(theme.border), 32, 1.5f);
+            dl->AddCircleFilled(ImVec2(thumb_x, thumb_y), thumb_r * (dragging ? 0.62f : 0.52f), u32(theme.accent), 24);
         } else {
-            if (g_ui_style == UiStyle::Glass) {
+            if (g_ui_style == UiStyle::Aqua) {
                 dl->AddCircleFilled(ImVec2(thumb_x, thumb_y), thumb_r * 1.55f,
                                     u32(with_alpha(theme.accent2, dragging ? 0.34f : 0.20f)), 32);
             }

@@ -1390,7 +1390,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         /* Sticky Header Bar (clickable to sort column!) */
         const float hdr_h = hdr_sz * 2.05f;
-        if (g_ui_style == UiStyle::Classic) {
+        if (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) {
             dl->AddRectFilled(ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
                               u32(theme.surface), 0.0f);
             draw_bevel_3d(dl, ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
@@ -1404,7 +1404,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             dl->AddLine(ImVec2(t0.x, t0.y + hdr_h), ImVec2(t1.x, t0.y + hdr_h),
                         u32(with_alpha(theme.border, 0.75f)), 1.0f);
         } else {
-            const float hr = (g_ui_style == UiStyle::Modern) ? 6.0f : 11.0f;
+            const float hr = (g_ui_style == UiStyle::Mica) ? 6.0f : 14.0f;
             dl->AddRectFilled(ImVec2(t0.x + 1.0f, t0.y + 1.0f), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
                               u32(theme.surface), hr, ImDrawFlags_RoundCornersTop);
             dl->AddLine(ImVec2(t0.x + 1.0f, t0.y + hdr_h), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
@@ -1493,7 +1493,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 }
             }
             if (!is_foc && (k % 2 == 1) && g_ui_style != UiStyle::Minimal) {
-                const float zr = (g_ui_style == UiStyle::Classic || g_ui_style == UiStyle::Neon) ? 0.0f : 5.0f;
+                const float zr = (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube || g_ui_style == UiStyle::Neon) ? 0.0f : 5.0f;
                 rdl->AddRectFilled(rp, rp1, u32(with_alpha(theme.surface, g_ui_style == UiStyle::Neon ? 0.18f : 0.36f)), zr);
             }
             float rx_c = rp.x + (g_ui_style == UiStyle::Neon ? 12.0f : 4.0f);

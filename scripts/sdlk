@@ -2695,7 +2695,7 @@ Render a compact Retina Yes/No confirmation modal (or [Y/n] prompt outside Kitty
   --negative TEXT        Custom negative button/option (alias: --no-label; supports "Label|Subtitle")
   --subtitle TEXT        Optional description under the heading
   --theme NAME           Color theme (tokyo, catppuccin, nord, amber, light)
-  --style NAME           UI style (modern, classic, neon, minimal, glass)
+  --style NAME           UI style (mica, aqua, platinum, cube, minimal, neon)
   --font-size PX         Override font size in pixels
   --json                 Emit structured JSON: {"confirmed":bool,"cancelled":bool,"answer":"yes"|"no"|null}
 
@@ -4141,7 +4141,7 @@ Keys (short aliases or raw SDL_*/SDLK_* env vars):
   snap-dir     SDLK_MAME_SNAP_DIR (MAME artwork/snapshots directory)
   mame         SDLK_MAME_BIN (path to MAME binary)
   theme        SDL_KITTY_ASK_THEME (tokyo|catppuccin|nord|amber|light)
-  style        SDL_KITTY_ASK_STYLE (modern|classic|neon|minimal|glass)
+  style        SDL_KITTY_ASK_STYLE (mica|aqua|platinum|cube|minimal|neon)
   hud          SDL_KITTY_HUD (1 or pos=...,theme=...)
   transmit     SDL_KITTY_TRANSMIT (shm|zlib|direct)
   zlib-level   SDL_KITTY_ZLIB_LEVEL (1..9)
@@ -4183,8 +4183,8 @@ EOF
         esac
       elif [ "$envk" = "SDL_KITTY_ASK_STYLE" ]; then
         case "$val" in
-          modern|classic|neon|minimal|glass) ;;
-          *) err "Invalid style '${val}' (choose: modern, classic, neon, minimal, glass)"; return 2 ;;
+          mica|aqua|platinum|cube|minimal|neon|modern|classic|glass) ;;
+          *) err "Invalid style '${val}' (choose: mica, aqua, platinum, cube, minimal, neon)"; return 2 ;;
         esac
       fi
       set_config_env_var "$envk" "$val"
@@ -5224,14 +5224,14 @@ _sdlk_completions() {
       elif [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
       fi
       ;;
     file|table|write|pager|format|style|join|input|slider|spin)
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
       elif [ "$cmd" = "file" ]; then
         COMPREPLY=( $(compgen -W "--all --directory --file --cursor --height --theme --style" -- "$cur") )
       elif [ "$cmd" = "table" ]; then
@@ -5269,7 +5269,7 @@ _sdlk_completions() {
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "--multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --style --tab" -- "$cur") )
       fi
@@ -5278,7 +5278,7 @@ _sdlk_completions() {
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
       elif [ "$prev" = "--default" ]; then
         COMPREPLY=( $(compgen -W "yes no" -- "$cur") )
       else
@@ -5289,7 +5289,7 @@ _sdlk_completions() {
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "--indeterminate --wait --auto-close --feed --subtitle --theme --style --font-size" -- "$cur") )
       fi
@@ -5305,7 +5305,7 @@ _sdlk_completions() {
       elif [ "$prev" = "theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       elif [ "$prev" = "style" ]; then
-        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
       elif [ "$prev" = "transmit" ]; then
         COMPREPLY=( $(compgen -W "shm zlib direct" -- "$cur") )
       fi
@@ -5408,7 +5408,7 @@ _sdlk() {
       elif [[ "$words[4]" == "theme" ]]; then
         _values 'theme' tokyo catppuccin nord amber light
       elif [[ "$words[4]" == "style" ]]; then
-        _values 'style' modern classic neon minimal glass
+        _values 'style' mica aqua platinum cube minimal neon
       elif [[ "$words[4]" == "transmit" ]]; then
         _values 'transmit' shm zlib direct
       fi
@@ -5473,15 +5473,15 @@ complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l yes-label -d "Custo
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l no-label -d "Custom No label"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l json -d "Emit structured JSON confirmation"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
-complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l style -a "modern classic neon minimal glass" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l style -a "mica aqua platinum cube minimal neon" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
-complete -c sdlk -n "__fish_seen_subcommand_from ask" -l style -a "modern classic neon minimal glass" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l style -a "mica aqua platinum cube minimal neon" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l indeterminate -d "Sliding comet bar until percentage arrives"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l wait -d "Keep card open until Close/Esc"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l auto-close -d "Auto-close delay in ms"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l feed -d "Read protocol from file or FIFO"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
-complete -c sdlk -n "__fish_seen_subcommand_from progress" -l style -a "modern classic neon minimal glass" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l style -a "mica aqua platinum cube minimal neon" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from run" -l timeout -d "Stop child after N seconds"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l json -d "Emit JSON env map"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l fish -d "Emit fish set -gx exports"

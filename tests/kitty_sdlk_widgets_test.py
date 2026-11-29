@@ -1050,9 +1050,9 @@ def test_ui_styles(repo_root: str, bin_path: str) -> None:
     sdlk = os.path.join(repo_root, "scripts", "sdlk")
     tmp = tempfile.mkdtemp(prefix="sdlk-styles-")
     try:
-        # 1. All 5 orthogonal UI styles produce visually distinct PNG frames
+        # 1. All 6 orthogonal UI styles produce visually distinct PNG frames
         hashes = {}
-        for st in ("modern", "classic", "neon", "minimal", "glass"):
+        for st in ("mica", "aqua", "platinum", "cube", "minimal", "neon"):
             cap = os.path.join(tmp, f"cap_{st}")
             os.makedirs(cap, exist_ok=True)
             rc, err = run_ask_pty(
@@ -1067,14 +1067,14 @@ def test_ui_styles(repo_root: str, bin_path: str) -> None:
             assert pngs, f"No PNG captured for style={st}"
             with open(pngs[-1], "rb") as f:
                 hashes[st] = hash(f.read())
-        assert len(set(hashes.values())) == 5, f"Expected 5 distinct style renders: {hashes}"
+        assert len(set(hashes.values())) == 6, f"Expected 6 distinct style renders: {hashes}"
 
         # 2. Live Ctrl+Y cycling (CSI-u \x1b[121;5u) morphs frame live in confirm mode
         cap_live = os.path.join(tmp, "cap_live")
         os.makedirs(cap_live, exist_ok=True)
         rc, err = run_ask_pty(
             bin_path,
-            ["--style", "modern", "--confirm", "Ship release?"],
+            ["--style", "mica", "--confirm", "Ship release?"],
             [(0.20, b"\x1b[21~"), (0.20, b"\x1b[121;5u"), (0.20, b"\x1b[121;5u"), (0.25, b"\x1b[21~"), (0.15, b"\x1b")],
             fb="960x540",
             cap_dir=cap_live,
