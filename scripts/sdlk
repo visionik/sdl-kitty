@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.6.2}"
+SDLK_VERSION="${SDLK_VERSION:-0.7.0}"
 
 # ---------------------------------------------------------------------------
 # Path resolution (installed prefix OR in-tree repo checkout — zero forks in common case)
