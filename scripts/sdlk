@@ -1102,34 +1102,65 @@ _collect_rom_dirs() {
   fi
 }
 
-installed_roms() {
+_INSTALLED_ROMS=()
+_collect_installed_roms() {
   _collect_rom_dirs
-  local seen="|" entry id d f base
+  _INSTALLED_ROMS=()
+  local cat_seen="|" seen="|" entry id d f base
+  local multi_dir=0
+  [ "${#_ROM_SEARCH_DIRS[@]}" -gt 1 ] && multi_dir=1
+
   for d in ${_ROM_SEARCH_DIRS[@]+"${_ROM_SEARCH_DIRS[@]}"}; do
     for entry in "${MAME_ROM_CATALOG[@]}"; do
       id="${entry%%|*}"
-      case "$seen" in
+      case "$cat_seen" in
         *"|${id}|"*) continue ;;
       esac
       if [ -f "${d}/${id}.zip" ]; then
-        printf '%s\n' "$id"
-        seen="${seen}${id}|"
+        _INSTALLED_ROMS+=("$id")
+        cat_seen="${cat_seen}${id}|"
       fi
     done
   done
-  for d in ${_ROM_SEARCH_DIRS[@]+"${_ROM_SEARCH_DIRS[@]}"}; do
-    for f in "${d}"/*.zip; do
-      [ -f "$f" ] || continue
-      base="${f##*/}"
-      base="${base%.zip}"
-      case "$seen" in
-        *"|${base}|"*) ;;
-        *)
-          printf '%s\n' "$base"
-          seen="${seen}${base}|"
-          ;;
-      esac
+
+  if [ "$multi_dir" -eq 0 ]; then
+    # Single-directory O(N) fast path: filenames in one dir are unique; only skip catalog matches
+    d="${_ROM_SEARCH_DIRS[0]:-}"
+    if [ -n "$d" ]; then
+      for f in "${d}"/*.zip; do
+        [ -f "$f" ] || continue
+        base="${f##*/}"
+        base="${base%.zip}"
+        case "$cat_seen" in
+          *"|${base}|"*) continue ;;
+        esac
+        _INSTALLED_ROMS+=("$base")
+      done
+    fi
+  else
+    seen="$cat_seen"
+    for d in ${_ROM_SEARCH_DIRS[@]+"${_ROM_SEARCH_DIRS[@]}"}; do
+      for f in "${d}"/*.zip; do
+        [ -f "$f" ] || continue
+        base="${f##*/}"
+        base="${base%.zip}"
+        case "$seen" in
+          *"|${base}|"*) ;;
+          *)
+            _INSTALLED_ROMS+=("$base")
+            seen="${seen}${base}|"
+            ;;
+        esac
+      done
     done
+  fi
+}
+
+installed_roms() {
+  _collect_installed_roms
+  local r
+  for r in ${_INSTALLED_ROMS[@]+"${_INSTALLED_ROMS[@]}"}; do
+    printf '%s\n' "$r"
   done
 }
 
@@ -1355,7 +1386,8 @@ EOF
       fi
       mark=""
       [ -f "${ROMS_DIR}/${id}.zip" ] && mark=" (installed)"
-      snap="$(rom_snap "$id" 2>/dev/null || true)"
+      rom_lookup_snap "$id" || true
+      snap="$_ROM_SNAP"
       ids+=("$id")
       if [ -n "$snap" ]; then
         ask_args+=("${title}${mark}|${meta}|${snap}")
@@ -1702,9 +1734,8 @@ EOF
     if [ "$list_mode" = "recent" ]; then
       target_ids=(${recent_ids[@]+"${recent_ids[@]}"})
     else
-      while IFS= read -r r; do
-        [ -n "$r" ] && target_ids+=("$r")
-      done < <(installed_roms)
+      _collect_installed_roms
+      target_ids=(${_INSTALLED_ROMS[@]+"${_INSTALLED_ROMS[@]}"})
     fi
 
     if [ "$json_out" -eq 1 ]; then
@@ -3015,16 +3046,14 @@ EOF
     mame_link="$(check_mame_sdl_linkage "$mame_bin")"
   fi
 
-  _collect_rom_dirs
+  _collect_installed_roms
   _rom_init_snap_dirs
-  local rom_count=0 snap_matched=0 r
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    rom_count=$((rom_count + 1))
+  local rom_count="${#_INSTALLED_ROMS[@]}" snap_matched=0 r
+  for r in ${_INSTALLED_ROMS[@]+"${_INSTALLED_ROMS[@]}"}; do
     if rom_lookup_snap "$r"; then
       snap_matched=$((snap_matched + 1))
     fi
-  done < <(installed_roms)
+  done
   local snap_missing=$((rom_count - snap_matched))
 
   if [ "$json_out" -eq 1 ]; then
@@ -3710,13 +3739,15 @@ cmd_launcher() {
     local snapped_args=() snapped_acts=() known_args=() known_acts=() plain_args=() plain_acts=()
     _rom_init_index
     _rom_init_snap_dirs
+    _collect_installed_roms
     local max_mame_rows=460
-    while IFS= read -r r; do
-      [ -n "$r" ] || continue
-      installed_set="${installed_set}${r}|"
-      rom_count=$((rom_count + 1))
+    rom_count="${#_INSTALLED_ROMS[@]}"
+    for r in ${_INSTALLED_ROMS[@]+"${_INSTALLED_ROMS[@]}"}; do
       case "$recent_set" in
-        *"|${r}|"*) continue ;;
+        *"|${r}|"*)
+          installed_set="${installed_set}${r}|"
+          continue
+          ;;
       esac
       rom_lookup_vars "$r"
       rom_lookup_snap "$r" || true
@@ -3737,7 +3768,7 @@ cmd_launcher() {
             ;;
         esac
       fi
-    done < <(installed_roms)
+    done
     local added_mame=0 k
     for r in ${recent_ids[@]+"${recent_ids[@]}"}; do
       case "$installed_set" in
