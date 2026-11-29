@@ -461,9 +461,9 @@ query_term_retina() {
   local old_stty="" rep=""
   old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
   if [ -n "$old_stty" ]; then
-    stty -echo -icanon min 0 time 1 </dev/tty 2>/dev/null || true
+    stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
     printf '\033[14t' >/dev/tty 2>/dev/null || true
-    IFS='t' read -r rep </dev/tty 2>/dev/null || true
+    IFS= read -r -d 't' -t 1 rep </dev/tty 2>/dev/null || true
     stty "$old_stty" </dev/tty 2>/dev/null || true
     case "$rep" in
       *"4;"*";"*)
@@ -507,13 +507,15 @@ query_term_retina() {
   fi
 }
 
-# Compute a vertically-centered 1:1 physical Retina strip viewport that fits
-# cleanly inside both the pane and Rex's 10 MB decoded RGBA cap (2.35M px).
+# Compute an inline (or centered) 1:1 physical Retina strip viewport that flows
+# directly below existing terminal output without wiping scrollback, while
+# staying safely under Rex's 10 MB decoded RGBA cap (2.35M px).
 # Usage: compute_retina_strip <want_rows>
-# Sets: STRIP_VP, STRIP_FB, STRIP_PLACE, STRIP_CELL_H
+# Sets: STRIP_VP, STRIP_FB, STRIP_PLACE, STRIP_CELL_H, STRIP_FB_MAX, STRIP_START_ROW, STRIP_INLINE
 compute_retina_strip() {
   local want_rows="$1"
-  STRIP_VP=""; STRIP_FB=""; STRIP_PLACE="$RETINA_PLACE_CELLS"; STRIP_CELL_H="$RETINA_EFF_CELL_H"; STRIP_FB_MAX="$RETINA_FB_MAX"
+  STRIP_VP=""; STRIP_FB=""; STRIP_PLACE="$RETINA_PLACE_CELLS"; STRIP_CELL_H="$RETINA_EFF_CELL_H"
+  STRIP_FB_MAX="$RETINA_FB_MAX"; STRIP_START_ROW=0; STRIP_INLINE=0
 
   [ "${SDLK_FULLSCREEN:-0}" = "1" ] && return 0
   [ -n "${SDL_KITTY_VIEWPORT:-}" ] && return 0
@@ -557,8 +559,44 @@ compute_retina_strip() {
 
   local fb_h=$(( vp_rows * ch ))
   local start_col=$(( (cols - vp_cols) / 2 + 1 ))
-  local start_row=$(( (rows - vp_rows) / 2 + 1 ))
   [ "$start_col" -lt 1 ] && start_col=1
+
+  local start_row=$(( (rows - vp_rows) / 2 + 1 ))
+  if [ "${SDLK_CENTER:-0}" != "1" ]; then
+    # Reserve vp_rows below current terminal text (leaving 1 blank separator line)
+    # and query the live cursor row via DSR \033[6n so scrollback above stays intact!
+    local i=0
+    while [ "$i" -lt "$vp_rows" ]; do
+      printf '\n' >/dev/tty 2>/dev/null || true
+      i=$((i + 1))
+    done
+    local cur_row="$rows"
+    local old_stty="" dsr=""
+    old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
+    if [ -n "$old_stty" ]; then
+      stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
+      printf '\033[6n' >/dev/tty 2>/dev/null || true
+      IFS= read -r -d 'R' -t 1 dsr </dev/tty 2>/dev/null || true
+      stty "$old_stty" </dev/tty 2>/dev/null || true
+      case "$dsr" in
+        *"["*";"*)
+          local rpart="${dsr##*[}"
+          rpart="${rpart%%;*}"
+          case "$rpart" in
+            *[!0-9]*|"") ;;
+            *) cur_row="$rpart" ;;
+          esac
+          ;;
+      esac
+    fi
+    start_row=$(( cur_row - vp_rows + 1 ))
+    [ "$start_row" -lt 1 ] && start_row=1
+    if [ $(( start_row + vp_rows - 1 )) -gt "$rows" ]; then
+      start_row=$(( rows - vp_rows + 1 ))
+      [ "$start_row" -lt 1 ] && start_row=1
+    fi
+    STRIP_INLINE=1
+  fi
   [ "$start_row" -lt 1 ] && start_row=1
 
   STRIP_VP="${start_col},${start_row},${vp_cols},${vp_rows}"
@@ -566,6 +604,24 @@ compute_retina_strip() {
   STRIP_PLACE="0"
   STRIP_CELL_H="$ch"
   STRIP_FB_MAX="0"
+  STRIP_START_ROW="$start_row"
+}
+
+_strip_begin_tty() {
+  if [ "${STRIP_INLINE:-0}" -eq 1 ]; then
+    printf '\033[?25l' >/dev/tty 2>/dev/null || true
+  else
+    printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
+  fi
+}
+
+_strip_end_tty() {
+  if [ "${STRIP_INLINE:-0}" -eq 1 ] && [ "${STRIP_START_ROW:-0}" -ge 1 ]; then
+    local back_row=$(( STRIP_START_ROW > 1 ? STRIP_START_ROW - 1 : 1 ))
+    printf '\033[%d;1H\033[J\033[?25h' "$back_row" >/dev/tty 2>/dev/null || true
+  else
+    printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  fi
 }
 
 run_imgui_ask() {
@@ -591,7 +647,7 @@ run_imgui_ask() {
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
+  _strip_begin_tty
 
   : >"$err_log"
   local rc=0
@@ -606,7 +662,7 @@ run_imgui_ask() {
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
-  printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  _strip_end_tty
   return "$rc"
 }
 
@@ -621,7 +677,7 @@ run_imgui_panel() {
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
+  _strip_begin_tty
 
   : >"$err_log"
   local rc=0
@@ -636,7 +692,7 @@ run_imgui_panel() {
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
-  printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  _strip_end_tty
   return "$rc"
 }
 
@@ -668,9 +724,9 @@ run_imgui_inline_card() {
   local old_stty="" dsr=""
   old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
   if [ -n "$old_stty" ]; then
-    stty -echo -icanon min 0 time 1 </dev/tty 2>/dev/null || true
+    stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
     printf '\033[6n' >/dev/tty 2>/dev/null || true
-    IFS='R' read -r dsr </dev/tty 2>/dev/null || true
+    IFS= read -r -d 'R' -t 1 dsr </dev/tty 2>/dev/null || true
     stty "$old_stty" </dev/tty 2>/dev/null || true
     case "$dsr" in
       *"["*";"*)
@@ -760,7 +816,7 @@ run_imgui_progress() {
   compute_retina_strip 22
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
+  _strip_begin_tty
 
   : >"$err_log"
   local rc=0
@@ -781,7 +837,7 @@ run_imgui_progress() {
     wait "$relay_pid" 2>/dev/null || true
   fi
   [ -n "$tmpdir" ] && rm -rf "$tmpdir"
-  printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  _strip_end_tty
   return "$rc"
 }
 
@@ -829,7 +885,7 @@ run_imgui_card() {
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  printf '\033[2J\033[H\033[?25l' >/dev/tty 2>/dev/null || true
+  _strip_begin_tty
 
   : >"$err_log"
   local rc=0
@@ -844,7 +900,7 @@ run_imgui_card() {
   SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
   SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
     "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
-  printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  _strip_end_tty
   return "$rc"
 }
 
