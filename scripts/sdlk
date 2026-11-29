@@ -2496,6 +2496,191 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
+# sdlk confirm — one-liner Yes/No Retina confirmation dialog (with TTY fallback)
+# ---------------------------------------------------------------------------
+cmd_confirm() {
+  local def_ans="yes" yes_lbl="Yes" no_lbl="No" subtitle="" theme="" font_sz=""
+  local json_out=0 question=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk confirm [options] ["Question?"]
+
+Render a compact Retina Yes/No confirmation card (or [Y/n] prompt outside Kitty).
+  --default yes|no     Pre-selected choice (default: yes)
+  --yes-label TEXT     Custom affirmative option (supports "Label|Subtitle")
+  --no-label TEXT      Custom negative option (supports "Label|Subtitle")
+  --subtitle TEXT      Optional description under the heading
+  --theme NAME         Card theme (tokyo, catppuccin, nord, amber, light)
+  --font-size PX       Override font size in pixels
+  --json               Emit structured JSON: {"confirmed":bool,"cancelled":bool,"answer":"yes"|"no"|null}
+
+Exit status: 0 = Yes, 1 = No, 255 = Cancel / Esc.
+Example:
+  if sdlk confirm --default no "Purge build cache?"; then rm -rf build; fi
+EOF
+        return 0
+        ;;
+      --default)
+        def_ans="${2:-}"
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      --default=*)
+        def_ans="${1#--default=}"
+        shift
+        ;;
+      --yes-label)
+        yes_lbl="${2:-Yes}"
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      --yes-label=*)
+        yes_lbl="${1#--yes-label=}"
+        shift
+        ;;
+      --no-label)
+        no_lbl="${2:-No}"
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      --no-label=*)
+        no_lbl="${1#--no-label=}"
+        shift
+        ;;
+      --subtitle)
+        subtitle="${2:-}"
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      --subtitle=*)
+        subtitle="${1#--subtitle=}"
+        shift
+        ;;
+      --theme)
+        theme="${2:-}"
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      --theme=*)
+        theme="${1#--theme=}"
+        shift
+        ;;
+      --font-size)
+        font_sz="${2:-}"
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      --font-size=*)
+        font_sz="${1#--font-size=}"
+        shift
+        ;;
+      --json)
+        json_out=1
+        shift
+        ;;
+      --)
+        shift
+        if [ $# -gt 0 ] && [ -z "$question" ]; then
+          question="$1"
+        fi
+        break
+        ;;
+      -*)
+        err "Unknown option for confirm: $1"
+        return 2
+        ;;
+      *)
+        if [ -z "$question" ]; then
+          question="$1"
+        else
+          question="${question} $1"
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  [ -z "$question" ] && question="Continue?"
+  local def_idx=0
+  case "$def_ans" in
+    yes|YES|Yes|y|Y|true|1) def_ans="yes"; def_idx=0 ;;
+    no|NO|No|n|N|false|0)   def_ans="no";  def_idx=1 ;;
+    *)
+      err "Invalid --default value: ${def_ans} (expected yes or no)"
+      return 2
+      ;;
+  esac
+
+  local rc=0
+  if [ -z "${SDLK_NO_GUI_PROMPT:-}" ] && [ -x "${DEMOS_DIR}/sdl_kitty_ask" ] && has_controlling_tty && probe_kitty_graphics; then
+    local ask_args=(--default "$def_idx")
+    [ -n "$subtitle" ] && ask_args+=(--subtitle "$subtitle")
+    [ -n "$theme" ]    && ask_args+=(--theme "$theme")
+    [ -n "$font_sz" ]  && ask_args+=(--font-size "$font_sz")
+    ask_args+=("$question" "$yes_lbl" "$no_lbl")
+    SDL_KITTY_VIEWPORT_W="${SDL_KITTY_VIEWPORT_W:-64}" \
+    SDL_KITTY_VIEWPORT_H="${SDL_KITTY_VIEWPORT_H:-14}" \
+    SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-1024x480}" \
+      run_imgui_ask "${ask_args[@]}" || rc=$?
+  else
+    # Plain-TTY [Y/n] or [y/N] prompt on /dev/tty
+    local hint="[Y/n]"
+    [ "$def_idx" -eq 1 ] && hint="[y/N]"
+    local reply=""
+    if [ -n "$subtitle" ]; then
+      printf '%s%s%s\n%s%s%s\n' "$C_BOLD" "$question" "$C_RESET" "$C_DIM" "$subtitle" "$C_RESET" >/dev/tty 2>/dev/null || true
+    else
+      printf '%s%s%s ' "$C_BOLD" "$question" "$C_RESET" >/dev/tty 2>/dev/null || true
+    fi
+    while true; do
+      if [ -n "$subtitle" ]; then
+        printf '%s: ' "$hint" >/dev/tty 2>/dev/null || true
+      else
+        printf '%s: ' "$hint" >/dev/tty 2>/dev/null || true
+      fi
+      if ! IFS= read -r reply </dev/tty; then
+        rc=255
+        break
+      fi
+      case "$reply" in
+        "")
+          rc="$def_idx"
+          break
+          ;;
+        y|Y|yes|YES|Yes)
+          rc=0
+          break
+          ;;
+        n|N|no|NO|No)
+          rc=1
+          break
+          ;;
+        q|Q)
+          rc=255
+          break
+          ;;
+        *)
+          printf '  Please answer y or n (q to cancel).\n' >/dev/tty 2>/dev/null || true
+          ;;
+      esac
+    done
+  fi
+
+  if [ "$json_out" -eq 1 ]; then
+    if [ "$rc" -eq 0 ]; then
+      printf '{"confirmed":true,"cancelled":false,"answer":"yes"}\n'
+    elif [ "$rc" -eq 1 ]; then
+      printf '{"confirmed":false,"cancelled":false,"answer":"no"}\n'
+    else
+      printf '{"confirmed":false,"cancelled":true,"answer":null}\n'
+    fi
+  fi
+  return "$rc"
+}
+
+# ---------------------------------------------------------------------------
 # sdlk run — launch any SDL3 binary under Kitty video driver
 # ---------------------------------------------------------------------------
 cmd_run() {
@@ -3461,7 +3646,8 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk mame [--hud] [game]     Launch MAME in the terminal (-video soft -window)
   sdlk mame-roms [opts|ids]    Download free legal arcade ROMs from mamedev.org
   sdlk ask [--multi] Q A B...  Render an inline Dear ImGui radio/checkbox card
-  sdlk progress [opts] Title   Render an inline Dear ImGui progress card (reads stdin)
+  sdlk confirm [opts] "Q?"     Render a compact Yes/No confirmation card (exit 0/1/255)
+  sdlk progress [opts] Title   Render an inline Dear ImGui progress card (stdin or -- cmd)
   sdlk run [--hud] <cmd> ...   Run any SDL3 or SDL2 binary with the Kitty driver
   sdlk env [--json|--fish]     Print SDL3/SDL2 Kitty environment exports
   sdlk config [show|set|get]   Persist defaults (rompath, snap-dir, theme, hud...)
@@ -3734,7 +3920,7 @@ _sdlk_completions() {
   cmd="${COMP_WORDS[1]:-}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=( $(compgen -W "mame mame-roms demo ask progress run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
+    COMPREPLY=( $(compgen -W "mame mame-roms demo ask confirm progress run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
     return 0
   fi
 
@@ -3752,6 +3938,15 @@ _sdlk_completions() {
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "--multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab" -- "$cur") )
+      fi
+      ;;
+    confirm)
+      if [ "$prev" = "--theme" ]; then
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "--default" ]; then
+        COMPREPLY=( $(compgen -W "yes no" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--default --yes-label --no-label --subtitle --theme --font-size --json" -- "$cur") )
       fi
       ;;
     progress)
@@ -3802,6 +3997,7 @@ _sdlk() {
     'mame-roms:Browse or download free legal MAME ROMs'
     'demo:Run bundled sdl-kitty demos'
     'ask:Render an inline Retina picker card'
+    'confirm:Render a compact Yes/No confirmation card'
     'progress:Render an inline Retina progress card'
     'run:Run any SDL2/SDL3 binary with the Kitty driver'
     'env:Print SDL3/SDL2 Kitty environment exports'
@@ -3828,6 +4024,9 @@ _sdlk() {
       ;;
     ask)
       _values 'ask' --multi --print --json --stdin --filter --default --out --subtitle --preview --theme --tab
+      ;;
+    confirm)
+      _values 'confirm' --default --yes-label --no-label --subtitle --theme --font-size --json
       ;;
     progress)
       _values 'progress' --indeterminate --wait --auto-close --feed --subtitle --theme --font-size
@@ -3862,6 +4061,7 @@ complete -c sdlk -n "__fish_use_subcommand" -a "mame" -d "Launch MAME in your te
 complete -c sdlk -n "__fish_use_subcommand" -a "mame-roms" -d "Download free legal MAME ROMs"
 complete -c sdlk -n "__fish_use_subcommand" -a "demo" -d "Run bundled demos"
 complete -c sdlk -n "__fish_use_subcommand" -a "ask" -d "Render Retina picker card"
+complete -c sdlk -n "__fish_use_subcommand" -a "confirm" -d "Render Yes/No confirmation card"
 complete -c sdlk -n "__fish_use_subcommand" -a "progress" -d "Render Retina progress card"
 complete -c sdlk -n "__fish_use_subcommand" -a "run" -d "Run any SDL2/SDL3 app with Kitty driver"
 complete -c sdlk -n "__fish_use_subcommand" -a "env" -d "Print SDL Kitty environment exports"
@@ -3885,6 +4085,11 @@ complete -c sdlk -n "__fish_seen_subcommand_from ask" -l json -d "Emit structure
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l stdin -d "Read options from stdin"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l filter -d "Start with fuzzy filter open"
 complete -c sdlk -n "__fish_seen_subcommand_from ask" -l default -d "Pre-focus index or label"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l default -a "yes no" -d "Pre-selected answer"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l yes-label -d "Custom Yes label"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l no-label -d "Custom No label"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l json -d "Emit structured JSON confirmation"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l indeterminate -d "Sliding comet bar until percentage arrives"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l wait -d "Keep card open until Close/Esc"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l auto-close -d "Auto-close delay in ms"
@@ -3924,6 +4129,7 @@ main() {
     mame-roms)          cmd_mame_roms "$@" ;;
     demo|demos)         cmd_demo "$@" ;;
     ask)                cmd_ask "$@" ;;
+    confirm)            cmd_confirm "$@" ;;
     progress)           cmd_progress "$@" ;;
     run)                cmd_run "$@" ;;
     --)                 cmd_run "$@" ;;
@@ -3940,7 +4146,7 @@ main() {
     *)
       err "Unknown command: ${cmd}"
       local guess=""
-      guess="$(suggest_closest "$cmd" mame mame-roms demo ask progress run env config bench doctor setup completions upgrade uninstall version help || true)"
+      guess="$(suggest_closest "$cmd" mame mame-roms demo ask confirm progress run env config bench doctor setup completions upgrade uninstall version help || true)"
       if [ -n "$guess" ]; then
         info "Did you mean: ${C_BOLD}sdlk ${guess}${C_RESET} ?" >&2
       else
