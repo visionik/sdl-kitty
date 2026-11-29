@@ -116,8 +116,10 @@ struct AskConfig {
     bool progress = false;
     bool wait_on_done = false;
     bool force_preview = false;
+    bool start_filter = false;
     int auto_close_ms = 0;
     float font_size = 0.0f; /* 0 = auto from framebuffer */
+    std::string default_sel;
     std::string theme;
     std::string out_path;
     std::string feed_path;
@@ -1438,6 +1440,14 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             cfg->wait_on_done = true;
         } else if (std::strcmp(a, "--preview") == 0) {
             cfg->force_preview = true;
+        } else if (std::strcmp(a, "--filter") == 0) {
+            cfg->start_filter = true;
+        } else if (std::strcmp(a, "--default") == 0) {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "--default requires an index or label\n");
+                return false;
+            }
+            cfg->default_sel = argv[++i];
         } else if (std::strcmp(a, "--subtitle") == 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "--subtitle requires text\n");
@@ -2300,14 +2310,38 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
     int focus_global = (!cfg.tabs.empty() && !cfg.tabs[0].indices.empty())
                            ? cfg.tabs[0].indices[0]
                            : 0;
+    bool ensure_focus_visible = false;
+    if (!cfg.default_sel.empty() && nopt > 0) {
+        int want_idx = -1;
+        char *endp = nullptr;
+        const long parsed = std::strtol(cfg.default_sel.c_str(), &endp, 10);
+        if (endp && *endp == '\0' && parsed >= 0 && parsed < nopt) {
+            want_idx = (int)parsed;
+        } else {
+            for (int i = 0; i < nopt; ++i) {
+                if (cfg.options[(size_t)i].label == cfg.default_sel) {
+                    want_idx = i;
+                    break;
+                }
+            }
+        }
+        if (want_idx >= 0) {
+            focus_global = want_idx;
+            for (int t = 0; t < ntabs; ++t) {
+                for (int idx : cfg.tabs[(size_t)t].indices) {
+                    if (idx == want_idx) { active_tab = t; break; }
+                }
+            }
+            ensure_focus_visible = true;
+        }
+    }
     if (!cfg.multi && nopt > 0) {
         selected[(size_t)focus_global] = true;
     }
 
-    bool search_open = false;
+    bool search_open = cfg.start_filter;
     bool swallow_next_slash = false;
     std::string search_query;
-    bool ensure_focus_visible = false;
 
     /* Smooth spring-eased animation state */
     float anim_tab_x = -1.0f;
@@ -2465,8 +2499,10 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                         theme_toast_ms = SDL_GetTicks();
                     }
                 } else if (key == SDLK_ESCAPE) {
-                    if (search_open) {
-                        search_open = false;
+                    if (search_open && (!cfg.start_filter || !search_query.empty())) {
+                        if (!cfg.start_filter) {
+                            search_open = false;
+                        }
                         search_query.clear();
                     } else {
                         cancelled = true;
@@ -3416,7 +3452,7 @@ static int run_probe_caps()
         return 1;
     }
 
-    static const char kQuery[] = "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[?u\033[c";
+    static const char kQuery[] = "\033_Ga=q,t=d,f=24,s=1,v=1,i=31;AAAA\033\\\033[?u\033[c";
     (void)write(fd, kQuery, sizeof(kQuery) - 1);
 
     std::string buf;

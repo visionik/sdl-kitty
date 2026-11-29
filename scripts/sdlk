@@ -337,7 +337,7 @@ probe_kitty_caps() {
       return 0
     fi
   fi
-  resp="$(tty_query $'\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[?u')" || resp=""
+  resp="$(tty_query $'\033_Ga=q,t=d,f=24,s=1,v=1,i=31;AAAA\033\\\033[?u')" || resp=""
   case "$resp" in
     *"_Gi=31;OK"*|*"Gi=31;OK"*) KITTY_GFX_OK=1 ;;
     *)                          KITTY_GFX_OK=0 ;;
@@ -420,7 +420,7 @@ run_imgui_ask() {
     case "$a" in
       --multi|-m) multi=1 ;;
       --preview) has_preview=1 ;;
-      --out|-o|--font-size|--theme|--subtitle) skip_next=1 ;;
+      --out|-o|--font-size|--theme|--subtitle|--default) skip_next=1 ;;
       --tab)
         has_tabs=1
         [ "$cur_tab_n" -gt "$max_tab_n" ] && max_tab_n="$cur_tab_n"
@@ -2049,16 +2049,20 @@ cmd_ask() {
   fi
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk ask [--multi|-m] [--print|-p] [--stdin] [--out FILE] [--subtitle TEXT]
-                [--preview] [--theme NAME] "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
-       printf 'Alpha\nBeta\nGamma\n' | sdlk ask --print "Pick one"
+Usage: sdlk ask [--multi|-m] [--print|-p] [--stdin] [--filter] [--default IDX|LABEL]
+                [--out FILE] [--subtitle TEXT] [--preview] [--theme NAME]
+                "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
+       printf 'Alpha\nBeta\nGamma\n' | sdlk ask --print --filter "Pick one"
 
 Render a Retina pixel-GUI picker card (optionally tabbed, fuzzy-searchable, with live image previews) inside your terminal.
   Rich options:    "Label|Subtitle" or "Label|Subtitle|/path/to/preview.png"
   --print, -p      Print chosen option label(s) to stdout (great inside VAL="$(...)")
   --stdin          Read options one per line from stdin (auto-enabled when piped with <2 opts)
+  --filter         Open with fuzzy search bar active immediately (fzf-style)
+  --default VAL    Pre-focus an option by 0-based index or exact label
   With --out FILE: writes selected 0-based indices (one per line) to FILE; exit 0 (OK) or 255 (cancel).
   Without --out:   single-select exit 0..n-1 (max 16); --multi exit bitmask 0..127 (max 7); cancel 255.
+  Outside Kitty terminals, --print falls back cleanly to a plain /dev/tty numbered prompt.
 EOF
     return 0
   fi
@@ -2067,8 +2071,8 @@ EOF
     return 2
   fi
 
-  local print_out=0 read_stdin=0 has_out=0
-  local pass_args=() opt_list=()
+  local print_out=0 read_stdin=0 has_out=0 multi_mode=0
+  local pass_args=() opt_list=() question_txt=""
   local skip_next=0 have_q=0 a
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then
@@ -2079,12 +2083,13 @@ EOF
     case "$a" in
       --print|-p) print_out=1 ;;
       --stdin)    read_stdin=1 ;;
+      --multi|-m) multi_mode=1; pass_args+=("$a") ;;
       --out|-o)
         has_out=1
         pass_args+=("$a")
         skip_next=1
         ;;
-      --font-size|--theme|--subtitle|--tab)
+      --font-size|--theme|--subtitle|--tab|--default)
         pass_args+=("$a")
         skip_next=1
         ;;
@@ -2095,6 +2100,7 @@ EOF
         pass_args+=("$a")
         if [ "$have_q" -eq 0 ]; then
           have_q=1
+          question_txt="$a"
         else
           opt_list+=("$a")
         fi
@@ -2107,7 +2113,8 @@ EOF
   fi
   if [ "$read_stdin" -eq 1 ]; then
     if [ "$have_q" -eq 0 ]; then
-      pass_args+=("Choose an option")
+      question_txt="Choose an option"
+      pass_args+=("$question_txt")
       have_q=1
     fi
     local line count=0
@@ -2124,7 +2131,53 @@ EOF
     fi
   fi
 
+  # Plain-TTY fallback for `sdlk ask --print` when Kitty graphics are unavailable
   if [ "$print_out" -eq 1 ] && [ "$has_out" -eq 0 ]; then
+    if [ -n "${SDLK_NO_GUI_PROMPT:-}" ] || [ ! -x "${DEMOS_DIR}/sdl_kitty_ask" ] || ! has_controlling_tty || ! probe_kitty_graphics; then
+      if ! has_controlling_tty; then
+        err "sdlk ask requires an interactive terminal (/dev/tty)"
+        return 255
+      fi
+      local labels=() o
+      for o in "${opt_list[@]}"; do
+        labels+=("${o%%|*}")
+      done
+      if [ "$multi_mode" -eq 1 ]; then
+        printf '\n%s%s%s\n' "$C_BOLD" "${question_txt:-Choose}" "$C_RESET" >/dev/tty
+        local i=1
+        for o in "${labels[@]}"; do
+          printf '  %s%d)%s %s\n' "$C_CYAN" "$i" "$C_RESET" "$o" >/dev/tty
+          i=$((i + 1))
+        done
+        printf 'Enter numbers separated by spaces (q to cancel): ' >/dev/tty
+        local ans="" tok any=0
+        IFS= read -r ans </dev/tty || return 255
+        case "$ans" in q|Q|cancel) return 255 ;; esac
+        for tok in $ans; do
+          case "$tok" in
+            *[!0-9]*) ;;
+            *)
+              if [ "$tok" -ge 1 ] && [ "$tok" -le "${#labels[@]}" ]; then
+                printf '%s\n' "${labels[$((tok - 1))]}"
+                any=1
+              fi
+              ;;
+          esac
+        done
+        [ "$any" -eq 1 ] && return 0 || return 255
+      else
+        local saved_nogui="${SDLK_NO_GUI_PROMPT:-}"
+        SDLK_NO_GUI_PROMPT=1
+        ui_choose "${question_txt:-Choose}" "${labels[@]}"
+        SDLK_NO_GUI_PROMPT="$saved_nogui"
+        if [ "$UI_RESULT" -ge 0 ] && [ "$UI_RESULT" -lt "${#labels[@]}" ]; then
+          printf '%s\n' "${labels[$UI_RESULT]}"
+          return 0
+        fi
+        return 255
+      fi
+    fi
+
     local out_file
     out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-ask)"
     local rc=0
