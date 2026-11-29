@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.5.0}"
+SDLK_VERSION="${SDLK_VERSION:-0.6.0}"
 
 # ---------------------------------------------------------------------------
 # Path resolution (installed prefix OR in-tree repo checkout)
@@ -259,6 +259,7 @@ export_sdl_env() {
   require_lib
   export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}"
   export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kitty}"
+  export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
   export SDL3_DYNAMIC_API="${SDL3_DYNAMIC_API:-$LIB_PATH}"
   export SDL2COMPAT_SDL3_LIBRARY="${SDL2COMPAT_SDL3_LIBRARY:-$LIB_PATH}"
   if [ -z "${SDL_DYNAMIC_API:-}" ] && [ -n "${LIB2_PATH:-}" ] && [ -f "$LIB2_PATH" ]; then

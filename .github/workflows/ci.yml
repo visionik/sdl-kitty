@@ -60,6 +60,9 @@ jobs:
       - name: Run Kitty test suite
         run: ctest --test-dir build -R '^kitty_' --output-on-failure
 
+      - name: Run PTY benchmark smoke
+        run: ./build/tests/kitty_perf_bench
+
       - name: Verify scripts syntax
         run: |
           bash -n scripts/sdlk
@@ -72,3 +75,44 @@ jobs:
           test -x stage/install-check/share/sdl-kitty/demos/sdl_kitty_ask
           test -x stage/install-check/share/sdl-kitty/demos/sdl_kitty_bench
           ls stage/install-check/lib/sdl-kitty/libSDL2* stage/install-check/lib/sdl-kitty/libSDL3*
+
+  sanitizers:
+    name: ASan + UBSan (linux-x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config zlib1g-dev libdeflate-dev \
+            libasound2-dev libpulse-dev libudev-dev python3
+
+      - name: Configure with ASan + UBSan
+        run: |
+          cmake -S . -B build-san -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DSDL_X11=OFF \
+            -DSDL_WAYLAND=OFF \
+            -DSDL_KITTY_BUILD_EXAMPLES=OFF \
+            -DSDL_KITTY_BUILD_IMGUI=OFF \
+            -DSDL_KITTY_BUILD_NUKLEAR=OFF \
+            -DSDL_KITTY_BUILD_SDL2_COMPAT=OFF \
+            -DSDL_KITTY_BUILD_SDL_TESTS=OFF
+
+      - name: Build
+        run: cmake --build build-san -j
+
+      - name: Run Kitty test suite under ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build-san -R '^kitty_' --output-on-failure

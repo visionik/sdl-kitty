@@ -1,36 +1,50 @@
 # sdl-kitty
 
-SDL3 video driver that presents through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+[![CI](https://github.com/visionik/sdl-kitty/actions/workflows/ci.yml/badge.svg)](https://github.com/visionik/sdl-kitty/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/visionik/sdl-kitty)](https://github.com/visionik/sdl-kitty/releases)
+[![License: Zlib](https://img.shields.io/badge/License-Zlib-blue.svg)](LICENSE.txt)
 
-Run real SDL3 apps (including **MAME**) inside **Kitty**, **Ghostty**, **WezTerm**, **iTerm2**, or **Rex**:
+SDL3 (and SDL2 via bundled `sdl2-compat`) video driver that presents through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) — **only 42 lines added to upstream SDL3 core**.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/visionik/sdl-kitty/main/scripts/install.sh | sh
-```
+![sdl-kitty showcase: MAME, Arcade, Dear ImGui, and inline Geist ImGui cards running in the terminal](docs/assets/showcase.png)
 
-Or via Homebrew tap (once published):
+Run real SDL3 and SDL2 apps (**MAME**, **FFplay**, **Dear ImGui**, **Nuklear**, **Doom**, **ScummVM**) inside **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, or **Rex** — locally or **over SSH without X11 forwarding**:
 
 ```bash
 brew install visionik/tap/sdl-kitty
 sdlk setup
 ```
 
+Or via the standalone installer (macOS arm64/x86_64 & Linux x86_64/arm64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/visionik/sdl-kitty/main/scripts/install.sh | sh
+```
+
 ### Quick try with `sdlk`
 
-The installer drops `sdlk` into your `PATH` (with a private `libSDL3` so it never conflicts with Homebrew or system SDL3), offers to install **MAME** if missing, and lets you pick free legal arcade ROMs directly from [mamedev.org/roms](https://www.mamedev.org/roms/):
+The installer drops `sdlk` into your `PATH` (with private `libSDL3` + `sdl2-compat` `libSDL2` so it never conflicts with Homebrew or system SDL), offers to install **MAME** if missing, and lets you pick free legal arcade ROMs directly from [mamedev.org/roms](https://www.mamedev.org/roms/):
 
 ```bash
 sdlk                         # persistent interactive launcher (tabbed ImGui card; returns after actions)
 sdlk demo                    # bundled demos: fireworks, Dear ImGui, mouse_paint, alpha_blit...
 sdlk mame-roms               # download free non-commercial arcade ROMs from mamedev.org (graphical progress)
-sdlk mame robby              # play Robby Roto in your terminal (with HUD controls overlay; F1 toggles)
+sdlk mame --hud robby        # play Robby Roto in your terminal (F1 controls toast, F12 perf HUD, F10 PNG)
+sdlk run ffplay video.mp4    # run unmodified SDL2/SDL3 binaries with SDL_VIDEO_DRIVER=kitty
 sdlk ask "Pick?" A B         # inline Dear ImGui radio/checkbox card (Geist font, tokyo/preset themes)
 job | sdlk progress "Title"  # inline Dear ImGui animated progress card (dual bars + color-coded log)
-sdlk run ./my-sdl3           # run any SDL3 binary with SDL_VIDEO_DRIVER=kitty
+sdlk bench --quick           # benchmark your live terminal across transports
 sdlk doctor                  # probe Kitty graphics & keyboard support + MAME linkage
 ```
 
-This repo is a meta-project: the `sdlk` CLI, examples, docs, terminal profiles, and an SDL3 submodule (`third_party/SDL` on branch `sdl-kitty-v0`) that contains the driver under `src/video/kitty/`.
+### Shared Ecosystem
+
+`sdl-kitty` shares its core C99 graphics kernel and terminal capability database across projects:
+- **[`visionik/libkittyops`](https://github.com/visionik/libkittyops)** (`pip install kittyops`): standalone C99 + Python library (ARM64 NEON + x86_64 AVX2/SSSE3 tile-diff, `a=c` ping-pong scroll-compose, hybrid `libdeflate` + 24-slice parallel zlib).
+- **[`visionik/terminal-facts`](https://github.com/visionik/terminal-facts)**: shared `terminals.toml` capability database used by `sdl-kitty` and `pixcell`.
+- **[`visionik/pixcell`](https://github.com/visionik/pixcell)** & **[Deft Console](https://github.com/deftai/console)**: Python/Textual inline images, documents, and live browser scrolling powered by the same `libkittyops` kernel.
+
+This repo is a meta-project: the `sdlk` CLI, examples, docs, terminal profiles, `third_party/libkittyops`, `third_party/sdl2-compat`, and an SDL3 submodule (`third_party/SDL` on branch `sdl-kitty-v0`) that contains the driver under `src/video/kitty/` (**42 lines across 4 upstream files**; see [docs/upstream-sdl-diff.md](docs/upstream-sdl-diff.md)).
 
 ## Status
 
@@ -69,8 +83,10 @@ See [CHANGELOG.md](CHANGELOG.md) for recent changes.
 
 ## Docs
 
+- [How We Hit 0.3 ms 1080p Terminal Presents](docs/blog-0.3ms-terminal-presents.md) — technical architecture & benchmark deep-dive
+- [Running Real SDL2/SDL3 Apps & SDL over SSH](docs/apps-and-ssh.md) — `ffplay`, MAME, Doom, ScummVM, and X11-free SSH guide
+- [Upstream SDL3 Diff & Integration Notes](docs/upstream-sdl-diff.md) — 42-line upstream footprint & driver map
 - [Performance optimization journal](docs/perf-journal.md) — 40-pass benchmark & architecture log
-
 - [Framebuffer placement, mouse, and Rex lessons](docs/framebuffer-placement-and-mouse.md)
 - [Terminal features & fixes](docs/terminals.md) — per-host matrix
 - [Terminal profiles](docs/terminal-profiles.md) — facts (`config/terminals.toml`, shared) and tuning (`config/sdl-kitty.toml`)
