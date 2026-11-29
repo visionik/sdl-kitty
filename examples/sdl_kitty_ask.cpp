@@ -899,9 +899,37 @@ static void draw_vec_icon(ImDrawList *dl, ImVec2 center, float r, VecIcon kind,
     }
 }
 
+static float responsive_font_size(const AskConfig &cfg, float base_font_size, int cur_w, int cur_h)
+{
+    if (cfg.font_size > 0.0f) return base_font_size;
+    if (cur_w <= 0 || cur_h <= 0) return base_font_size;
+    const float w_sz = (float)cur_w / 40.0f;
+    const float h_sz = (float)cur_h / 22.0f;
+    return clampf(std::min(w_sz, h_sz), 16.0f, 28.0f);
+}
+
+static void compute_glass_card_bounds(ImVec2 wp, ImVec2 ws,
+                                      ImVec2 &card_min, ImVec2 &card_max,
+                                      float ideal_h = 0.0f)
+{
+    /* Fill horizontally with sleek outer margin; optimize vertically to ideal_h
+     * (clamped cleanly to available height and vertically centered). */
+    const float margin_x = clampf(ws.x * 0.018f, 8.0f, 18.0f);
+    const float margin_y = clampf(ws.y * 0.022f, 8.0f, 18.0f);
+    const float avail_h = std::max(120.0f, ws.y - margin_y * 2.0f);
+    float card_h = avail_h;
+    if (ideal_h > 0.0f && ideal_h < avail_h) {
+        card_h = std::max(std::min(avail_h, 220.0f), ideal_h);
+    }
+    const float y0 = wp.y + (ws.y - card_h) * 0.5f;
+    card_min = ImVec2(wp.x + margin_x, y0);
+    card_max = ImVec2(wp.x + ws.x - margin_x, y0 + card_h);
+}
+
 /* Layered glassmorphic canvas + elevated card chrome */
 static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
-                             const AskTheme &theme, ImVec2 &card_min, ImVec2 &card_max)
+                             const AskTheme &theme, ImVec2 &card_min, ImVec2 &card_max,
+                             float ideal_h = 0.0f)
 {
     /* Full-canvas vertical gradient */
     dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
@@ -920,10 +948,8 @@ static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
         dl->AddCircleFilled(g2, glow_r * 0.75f * frac, u32(with_alpha(theme.accent2, a * 0.8f)), 48);
     }
 
-    const float margin = clampf(std::min(ws.x, ws.y) * 0.022f, 8.0f, 18.0f);
     const float radius = 14.0f;
-    card_min = ImVec2(wp.x + margin, wp.y + margin);
-    card_max = ImVec2(wp.x + ws.x - margin, wp.y + ws.y - margin);
+    compute_glass_card_bounds(wp, ws, card_min, card_max, ideal_h);
 
     /* Soft multi-layer elevation shadow */
     if (!theme.is_light) {
@@ -956,16 +982,9 @@ static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
     dl->AddRect(card_min, card_max, u32(theme.card_border), radius, 0, 1.2f);
 }
 
-static void compute_glass_card_bounds(ImVec2 wp, ImVec2 ws, ImVec2 &card_min, ImVec2 &card_max)
-{
-    const float margin = clampf(std::min(ws.x, ws.y) * 0.022f, 8.0f, 18.0f);
-    card_min = ImVec2(wp.x + margin, wp.y + margin);
-    card_max = ImVec2(wp.x + ws.x - margin, wp.y + ws.y - margin);
-}
-
 /* Bake the static 12-layer glassmorphic backdrop (gradient + 8 ambient glow circles +
  * 3 elevation shadow layers + card body + specular sheen + border) into an opaque
- * render-target texture ONCE per (w, h, theme_idx), replacing ~12x full-screen CPU
+ * render-target texture ONCE per (w, h, card_h, theme_idx), replacing ~12x full-screen CPU
  * alpha-blended software triangle overdraw with a single opaque memcpy blit! */
 class GlassFrameCache {
 public:
@@ -977,18 +996,24 @@ public:
         }
         w_ = 0;
         h_ = 0;
+        card_h_ = 0;
         theme_idx_ = -1;
     }
 
-    bool blit(SDL_Renderer *renderer, const AskTheme &theme, int theme_idx, int w, int h) {
+    bool blit(SDL_Renderer *renderer, const AskTheme &theme, int theme_idx,
+              int w, int h, float ideal_h = 0.0f) {
         if (w <= 0 || h <= 0) return false;
-        if (!tex_ || w_ != w || h_ != h || theme_idx_ != theme_idx) {
+        ImVec2 cmin_chk, cmax_chk;
+        compute_glass_card_bounds(ImVec2(0.0f, 0.0f), ImVec2((float)w, (float)h),
+                                  cmin_chk, cmax_chk, ideal_h);
+        const int want_ch = (int)std::lroundf(cmax_chk.y - cmin_chk.y);
+        if (!tex_ || w_ != w || h_ != h || card_h_ != want_ch || theme_idx_ != theme_idx) {
             if (!tex_ || w_ != w || h_ != h) {
                 if (tex_) SDL_DestroyTexture(tex_);
                 tex_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                                          SDL_TEXTUREACCESS_TARGET, w, h);
                 if (!tex_) {
-                    w_ = h_ = 0;
+                    w_ = h_ = card_h_ = 0;
                     theme_idx_ = -1;
                     return false;
                 }
@@ -1000,7 +1025,7 @@ public:
             bg_dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
             ImVec2 cmin, cmax;
             draw_glass_frame(&bg_dl, ImVec2(0.0f, 0.0f), ImVec2((float)w, (float)h),
-                             theme, cmin, cmax);
+                             theme, cmin, cmax, ideal_h);
 
             ImDrawData dd;
             dd.Valid = true;
@@ -1024,6 +1049,7 @@ public:
 
             w_ = w;
             h_ = h;
+            card_h_ = want_ch;
             theme_idx_ = theme_idx;
         }
         return SDL_RenderTexture(renderer, tex_, nullptr, nullptr);
@@ -1033,6 +1059,7 @@ private:
     SDL_Texture *tex_ = nullptr;
     int w_ = 0;
     int h_ = 0;
+    int card_h_ = 0;
     int theme_idx_ = -1;
 };
 
@@ -1912,6 +1939,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                              SDL_Window *window, SDL_Renderer *renderer,
                              ImFont *font, float font_size)
 {
+    const float base_font_size = font_size;
     AskTheme theme = initial_theme;
     int theme_idx = theme_index_for_name(cfg.theme);
     Uint64 theme_toast_ms = 0;
@@ -2246,6 +2274,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         ImGui::NewFrame();
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
+        font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
         ImGui::Begin("##progress_canvas", nullptr,
@@ -2255,8 +2284,10 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float ideal_card_h = clampf(font_size * 20.5f + (float)std::min(logs.size(), (size_t)8) * font_size * 0.90f,
+                                          420.0f, 700.0f);
         ImVec2 cmin, cmax;
-        compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax);
+        compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
@@ -2666,7 +2697,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         ImGui::Render();
         int cur_w = 0, cur_h = 0;
         SDL_GetCurrentRenderOutputSize(renderer, &cur_w, &cur_h);
-        if (!glass_cache.blit(renderer, theme, theme_idx, cur_w, cur_h)) {
+        if (!glass_cache.blit(renderer, theme, theme_idx, cur_w, cur_h, ideal_card_h)) {
             SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
             SDL_RenderClear(renderer);
         }
@@ -2730,6 +2761,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                         SDL_Window *window, SDL_Renderer *renderer,
                         ImFont *font, float font_size)
 {
+    const float base_font_size = font_size;
     AskTheme theme = initial_theme;
     int theme_idx = theme_index_for_name(cfg.theme);
     Uint64 theme_toast_ms = 0;
@@ -3159,6 +3191,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui::NewFrame();
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
+        font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
         ImGui::Begin("##ask_canvas", nullptr,
@@ -3168,8 +3201,16 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
+        bool any_sub_opt = false;
+        for (int i = 0; i < nopt; ++i) {
+            if (!cfg.options[(size_t)i].subtitle.empty()) { any_sub_opt = true; break; }
+        }
+        const float row_est = any_sub_opt ? (font_size * 2.75f) : (font_size * 1.95f);
+        const float ideal_card_h = clampf(155.0f + (use_tabs ? 48.0f : 0.0f) + (search_open ? 48.0f : 0.0f) +
+                                          (float)std::max(3, (int)vis.size()) * row_est,
+                                          any_image ? 500.0f : 320.0f, 820.0f);
         ImVec2 cmin, cmax;
-        compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax);
+        compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax, ideal_card_h);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
@@ -3976,7 +4017,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui::Render();
         int cur_w = 0, cur_h = 0;
         SDL_GetCurrentRenderOutputSize(renderer, &cur_w, &cur_h);
-        if (!glass_cache.blit(renderer, theme, theme_idx, cur_w, cur_h)) {
+        if (!glass_cache.blit(renderer, theme, theme_idx, cur_w, cur_h, ideal_card_h)) {
             SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
             SDL_RenderClear(renderer);
         }
@@ -4050,6 +4091,7 @@ static int run_confirm_mode(const AskConfig &cfg, const AskTheme &theme,
                             SDL_Window *window, SDL_Renderer *renderer,
                             ImFont *font, float font_size)
 {
+    const float base_font_size = font_size;
     (void)window;
     bool focus_yes = cfg.default_yes;
     float anim_pos = focus_yes ? 0.0f : 1.0f;
@@ -4106,6 +4148,7 @@ static int run_confirm_mode(const AskConfig &cfg, const AskTheme &theme,
         ImGui::NewFrame();
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
+        font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
         ImGui::Begin("##confirm_canvas", nullptr,
@@ -4115,8 +4158,10 @@ static int run_confirm_mode(const AskConfig &cfg, const AskTheme &theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float ideal_card_h = clampf(font_size * 11.5f + (sub.empty() ? 0.0f : font_size * 1.4f),
+                                          260.0f, 390.0f);
         ImVec2 cmin, cmax;
-        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax, ideal_card_h);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
@@ -4246,6 +4291,7 @@ static int run_input_mode(const AskConfig &cfg, const AskTheme &theme,
                           SDL_Window *window, SDL_Renderer *renderer,
                           ImFont *font, float font_size)
 {
+    const float base_font_size = font_size;
     std::string value = cfg.initial_value;
     if ((int)value.size() > cfg.char_limit) {
         value.resize((size_t)cfg.char_limit);
@@ -4344,6 +4390,7 @@ static int run_input_mode(const AskConfig &cfg, const AskTheme &theme,
         ImGui::NewFrame();
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
+        font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
         ImGui::Begin("##input_canvas", nullptr,
@@ -4353,8 +4400,10 @@ static int run_input_mode(const AskConfig &cfg, const AskTheme &theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float ideal_card_h = clampf(font_size * 12.2f + (sub.empty() ? 0.0f : font_size * 1.4f),
+                                          280.0f, 410.0f);
         ImVec2 cmin, cmax;
-        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax, ideal_card_h);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
@@ -4545,6 +4594,7 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &theme,
                            SDL_Window *window, SDL_Renderer *renderer,
                            ImFont *font, float font_size)
 {
+    const float base_font_size = font_size;
     (void)window;
     const double vmin = cfg.slider_min;
     const double vmax = cfg.slider_max;
@@ -4614,6 +4664,7 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &theme,
         ImGui::NewFrame();
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
+        font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
         ImGui::Begin("##slider_canvas", nullptr,
@@ -4623,8 +4674,10 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &theme,
                      ImGuiWindowFlags_NoBackground);
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float ideal_card_h = clampf(font_size * 13.5f + (sub.empty() ? 0.0f : font_size * 1.4f),
+                                          310.0f, 440.0f);
         ImVec2 cmin, cmax;
-        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax, ideal_card_h);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
