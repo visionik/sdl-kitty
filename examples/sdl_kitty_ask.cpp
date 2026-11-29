@@ -47,6 +47,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <errno.h>
 #include <fcntl.h>
 #include <map>
@@ -1720,7 +1721,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     float sub_pct = 0.0f;
     float display_sub_pct = 0.0f;
     std::string sub_label;
-    std::vector<ParsedLog> logs;
+    std::deque<ParsedLog> logs;
     Uint64 total_log_events = 0;
     bool scroll_bottom = false;
     bool finished = false;
@@ -1781,8 +1782,8 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         if (s.rfind("log ", 0) == 0) {
             logs.push_back(classify_log(s.substr(4), theme, now_ms));
             ++total_log_events;
-            if (logs.size() > 500) {
-                logs.erase(logs.begin());
+            if (logs.size() > 2000) {
+                logs.pop_front();
             }
             scroll_bottom = true;
         } else if (s == "indeterminate" || s.rfind("indeterminate ", 0) == 0) {
@@ -2234,12 +2235,33 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             const float log_sz = font_size * 0.78f;
             const float ts_sz = font_size * 0.62f;
             const float row_h = log_sz * 1.48f;
+            const float sp_y = ImGui::GetStyle().ItemSpacing.y;
+            const float row_step = row_h + sp_y;
             const float row_w = ImGui::GetContentRegionAvail().x;
+            const size_t n_logs = logs.size();
+            const float total_h = (n_logs > 0) ? ((float)n_logs * row_step - sp_y) : 0.0f;
 
-            for (size_t i = 0; i < logs.size(); ++i) {
+            /* Reserve exact virtual scroll height once and viewport-cull to visible rows only */
+            const ImVec2 base_pos = ImGui::GetCursorScreenPos();
+            if (total_h > 0.0f) {
+                ImGui::Dummy(ImVec2(row_w, total_h));
+            }
+            if (scroll_bottom) {
+                ImGui::SetScrollY(std::max(0.0f, total_h - log_view_h));
+                scroll_bottom = false;
+            }
+            const float cur_scroll = ImGui::GetScrollY();
+            const size_t first_vis = (n_logs > 0 && cur_scroll > 0.0f)
+                ? std::min(n_logs, (size_t)std::floor(cur_scroll / row_step))
+                : 0;
+            const size_t last_vis = (n_logs > 0)
+                ? std::min(n_logs, (size_t)std::ceil((cur_scroll + log_view_h) / row_step) + 1)
+                : 0;
+
+            for (size_t i = first_vis; i < last_vis; ++i) {
                 const ParsedLog &pl = logs[i];
                 const float fade = clampf((float)(now_ms - pl.added_ms) / 160.0f, 0.0f, 1.0f);
-                const ImVec2 rp = ImGui::GetCursorScreenPos();
+                const ImVec2 rp(base_pos.x, base_pos.y + (float)i * row_step);
                 const float ir = log_sz * 0.34f;
                 const ImVec2 ic(rp.x + ir + 8.0f, rp.y + row_h * 0.50f);
                 draw_vec_icon(cdl, ic, ir, pl.icon, with_alpha(pl.col, fade), now_sec);
@@ -2262,11 +2284,6 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                                    ImVec2(tx, rp.y + (row_h - log_sz) * 0.5f),
                                    std::max(40.0f, ts_x - tx - 10.0f),
                                    u32(txt_col), pl.text);
-                ImGui::Dummy(ImVec2(row_w, row_h));
-            }
-            if (scroll_bottom) {
-                ImGui::SetScrollHereY(1.0f);
-                scroll_bottom = false;
             }
             const float log_scroll_y = ImGui::GetScrollY();
             const float log_scroll_max = ImGui::GetScrollMaxY();
