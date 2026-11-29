@@ -594,6 +594,10 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     apply_base_style(ImGui::GetStyle(), theme);
                     theme_toast_saved = false;
                     theme_toast_ms = SDL_GetTicks();
+                } else if (key == SDLK_Y && (mod & SDL_KMOD_CTRL)) {
+                    set_ui_style_index(g_ui_style_idx + 1);
+                    theme_toast_saved = false;
+                    theme_toast_ms = SDL_GetTicks();
                 } else if (key == SDLK_S && (mod & SDL_KMOD_CTRL)) {
                     if (persist_theme_to_env(kThemeNames[theme_idx])) {
                         theme_toast_saved = true;
@@ -752,12 +756,10 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                             ht, with_alpha(theme.warn, 0.16f), with_alpha(theme.warn, 0.45f), theme.warn);
         }
 
-        dl->AddRectFilled(ImVec2(ix0, y + title_sz * 0.14f),
-                          ImVec2(ix0 + 4.5f, y + title_sz * 0.90f),
-                          u32(theme.warn), 2.5f);
+        const float hmark_w = draw_styled_header_mark(dl, ix0, y, title_sz, theme);
         const std::string bread = shorten_home_path(cur_dir);
-        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + 13.0f, y),
-                           std::max(80.0f, rx - (ix0 + 13.0f) - 12.0f),
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + hmark_w, y),
+                           std::max(80.0f, rx - (ix0 + hmark_w) - 12.0f),
                            u32(theme.text), bread);
         y += title_sz + 6.0f;
 
@@ -765,8 +767,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             const float s_sz = font_size * 0.80f;
             const float sh = s_sz * 1.68f;
             const ImVec2 sp0(ix0, y), sp1(ix1, y + sh);
-            dl->AddRectFilled(sp0, sp1, u32(theme.well_bg), sh * 0.5f);
-            dl->AddRect(sp0, sp1, u32(theme.accent), sh * 0.5f, 0, 1.4f);
+            draw_styled_search_bar(dl, sp0, sp1, theme, true);
             draw_vec_icon(dl, ImVec2(sp0.x + sh * 0.50f, sp0.y + sh * 0.50f), s_sz * 0.40f, VecIcon::Search, theme.accent);
             const float qx = sp0.x + sh * 0.94f;
             const float qy = sp0.y + (sh - s_sz) * 0.5f;
@@ -793,8 +794,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         /* Left Pane: Directory Listing */
         const ImVec2 lp0(ix0, y), lp1(ix0 + list_w, body_bot);
-        dl->AddRectFilled(lp0, lp1, u32(theme.well_bg), 12.0f);
-        dl->AddRect(lp0, lp1, u32(theme.border), 12.0f, 0, 1.0f);
+        draw_styled_well(dl, lp0, lp1, theme, false);
 
         const float list_view_h = body_h - 14.0f;
         ImGui::SetCursorScreenPos(ImVec2(lp0.x + 7.0f, lp0.y + 7.0f));
@@ -846,14 +846,10 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             const size_t k0 = (cur_sy > 0.0f) ? std::min(vis.size(), (size_t)std::floor(cur_sy / row_step)) : 0;
             const size_t k1 = std::min(vis.size(), (size_t)std::ceil((cur_sy + list_view_h) / row_step) + 1);
 
-            /* Focus highlight pill */
+            /* Focus highlight row */
             if (target_fy >= 0.0f) {
                 const ImVec2 fp0(orig.x, anim_focus_y), fp1(orig.x + inner_w, anim_focus_y + row_h);
-                ldl->AddRectFilled(fp0, fp1, u32(theme.surface_active), 9.0f);
-                ldl->AddRect(fp0, fp1, u32(with_alpha(theme.accent, 0.68f)), 9.0f, 0, 1.2f);
-                ldl->AddRectFilled(ImVec2(fp0.x + 3.0f, fp0.y + row_h * 0.20f),
-                                   ImVec2(fp0.x + 6.5f, fp0.y + row_h * 0.80f),
-                                   u32(theme.accent), 2.0f);
+                draw_styled_focus_row(ldl, fp0, fp1, theme);
             }
 
             for (size_t k = k0; k < k1; ++k) {
@@ -922,8 +918,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         /* Right Pane: Live Image / Directory / Code Preview */
         if (show_prev) {
             const ImVec2 pp0(lp1.x + gap_x, y), pp1(ix1, body_bot);
-            dl->AddRectFilled(pp0, pp1, u32(theme.surface), 12.0f);
-            dl->AddRect(pp0, pp1, u32(theme.border), 12.0f, 0, 1.0f);
+            draw_styled_well(dl, pp0, pp1, theme, false);
 
             if (focus_pos >= 0 && focus_pos < (int)vis.size()) {
                 const FsEntry &fe = entries[(size_t)vis[(size_t)focus_pos].idx];
@@ -942,8 +937,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
                 const float stage_y0 = pp0.y + ppad + hdr_sz + sub_sz + 14.0f;
                 const ImVec2 st0(pp0.x + ppad, stage_y0), st1(pp1.x - ppad, pp1.y - ppad);
-                dl->AddRectFilled(st0, st1, u32(theme.well_bg), 10.0f);
-                dl->AddRect(st0, st1, u32(with_alpha(theme.border, 0.80f)), 10.0f, 0, 1.0f);
+                draw_styled_well(dl, st0, st1, theme, false);
 
                 const PreviewTex *ptex = fe.is_img ? previews.get(fe.full_path) : nullptr;
                 if (ptex && ptex->tex && ptex->w > 0 && ptex->h > 0) {
@@ -1019,6 +1013,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         leg(".", "Hidden");
         leg("Enter", cfg.pick_dirs && !cfg.pick_files ? "Select Dir" : "Open/Pick");
         leg("^T", "Theme");
+        leg("^Y", "Style");
         leg("Esc", "Cancel");
 
         const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
@@ -1234,6 +1229,10 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     apply_base_style(ImGui::GetStyle(), theme);
                     theme_toast_saved = false;
                     theme_toast_ms = SDL_GetTicks();
+                } else if (key == SDLK_Y && (mod & SDL_KMOD_CTRL)) {
+                    set_ui_style_index(g_ui_style_idx + 1);
+                    theme_toast_saved = false;
+                    theme_toast_ms = SDL_GetTicks();
                 } else if (key == SDLK_S && (mod & SDL_KMOD_CTRL)) {
                     if (persist_theme_to_env(kThemeNames[theme_idx])) {
                         theme_toast_saved = true;
@@ -1336,10 +1335,9 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         draw_pill_badge(dl, font, badge_sz, ImVec2(rx, y + (title_sz - badge_sz * 1.48f) * 0.5f),
                         rbuf, theme.surface, theme.border, theme.text_muted);
 
-        dl->AddRectFilled(ImVec2(ix0, y + title_sz * 0.14f), ImVec2(ix0 + 4.5f, y + title_sz * 0.90f),
-                          u32(theme.accent2), 2.5f);
-        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + 13.0f, y),
-                           std::max(80.0f, rx - (ix0 + 13.0f) - 12.0f),
+        const float hmark_w = draw_styled_header_mark(dl, ix0, y, title_sz, theme);
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + hmark_w, y),
+                           std::max(80.0f, rx - (ix0 + hmark_w) - 12.0f),
                            u32(theme.text), sanitize_display_text(cfg.question));
         y += title_sz + 8.0f;
 
@@ -1347,8 +1345,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             const float s_sz = font_size * 0.78f;
             const float sh = s_sz * 1.65f;
             const ImVec2 sp0(ix0, y), sp1(ix1, y + sh);
-            dl->AddRectFilled(sp0, sp1, u32(theme.well_bg), sh * 0.5f);
-            dl->AddRect(sp0, sp1, u32(theme.accent), sh * 0.5f, 0, 1.4f);
+            draw_styled_search_bar(dl, sp0, sp1, theme, true);
             draw_vec_icon(dl, ImVec2(sp0.x + sh * 0.50f, sp0.y + sh * 0.50f), s_sz * 0.38f, VecIcon::Search, theme.accent);
             const float qx = sp0.x + sh * 0.94f;
             const float qy = sp0.y + (sh - s_sz) * 0.5f;
@@ -1368,8 +1365,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float footer_h = cfg.static_print ? 0.0f : std::max(font_size * 1.45f, 38.0f);
         const float tbl_bot = cmax.y - pad_y - (cfg.static_print ? 0.0f : (footer_h + 10.0f));
         const ImVec2 t0(ix0, y), t1(ix1, tbl_bot);
-        dl->AddRectFilled(t0, t1, u32(theme.well_bg), 12.0f);
-        dl->AddRect(t0, t1, u32(theme.border), 12.0f, 0, 1.0f);
+        draw_styled_well(dl, t0, t1, theme, false);
 
         /* Compute proportional column widths from actual header + sample cell widths */
         const float cell_sz = font_size * 0.76f;
@@ -1394,10 +1390,26 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         /* Sticky Header Bar (clickable to sort column!) */
         const float hdr_h = hdr_sz * 2.05f;
-        dl->AddRectFilled(ImVec2(t0.x + 1.0f, t0.y + 1.0f), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
-                          u32(theme.surface), 11.0f, ImDrawFlags_RoundCornersTop);
-        dl->AddLine(ImVec2(t0.x + 1.0f, t0.y + hdr_h), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
-                    u32(theme.border), 1.0f);
+        if (g_ui_style == UiStyle::Classic) {
+            dl->AddRectFilled(ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
+                              u32(theme.surface), 0.0f);
+            draw_bevel_3d(dl, ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
+                          true, theme.is_light, 1.5f);
+        } else if (g_ui_style == UiStyle::Neon) {
+            dl->AddRectFilled(ImVec2(t0.x + 10.0f, t0.y + 1.0f), ImVec2(t1.x - 10.0f, t0.y + hdr_h),
+                              u32(with_alpha(theme.accent, 0.14f)), 0.0f);
+            dl->AddLine(ImVec2(t0.x + 4.0f, t0.y + hdr_h), ImVec2(t1.x - 4.0f, t0.y + hdr_h),
+                        u32(with_alpha(theme.accent2, 0.72f)), 1.2f);
+        } else if (g_ui_style == UiStyle::Minimal) {
+            dl->AddLine(ImVec2(t0.x, t0.y + hdr_h), ImVec2(t1.x, t0.y + hdr_h),
+                        u32(with_alpha(theme.border, 0.75f)), 1.0f);
+        } else {
+            const float hr = (g_ui_style == UiStyle::Modern) ? 6.0f : 11.0f;
+            dl->AddRectFilled(ImVec2(t0.x + 1.0f, t0.y + 1.0f), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
+                              u32(theme.surface), hr, ImDrawFlags_RoundCornersTop);
+            dl->AddLine(ImVec2(t0.x + 1.0f, t0.y + hdr_h), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
+                        u32(theme.border), 1.0f);
+        }
         float cx = t0.x + 10.0f;
         for (size_t c = 0; c < ncols; ++c) {
             if (!cfg.static_print) {
@@ -1463,10 +1475,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         if (target_fy >= 0.0f) {
             const ImVec2 fp0(orig.x, anim_focus_y), fp1(orig.x + inner_tbl_w, anim_focus_y + row_h);
-            rdl->AddRectFilled(fp0, fp1, u32(theme.surface_active), 7.0f);
-            rdl->AddRect(fp0, fp1, u32(with_alpha(theme.accent, 0.68f)), 7.0f, 0, 1.1f);
-            rdl->AddRectFilled(ImVec2(fp0.x + 2.5f, fp0.y + row_h * 0.18f),
-                               ImVec2(fp0.x + 6.0f, fp0.y + row_h * 0.82f), u32(theme.accent), 2.0f);
+            draw_styled_focus_row(rdl, fp0, fp1, theme);
         }
 
         for (size_t k = k0; k < k1; ++k) {
@@ -1483,10 +1492,11 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     focus_pos = (int)k; confirmed = true; done = true;
                 }
             }
-            if (!is_foc && (k % 2 == 1)) {
-                rdl->AddRectFilled(rp, rp1, u32(with_alpha(theme.surface, 0.36f)), 6.0f);
+            if (!is_foc && (k % 2 == 1) && g_ui_style != UiStyle::Minimal) {
+                const float zr = (g_ui_style == UiStyle::Classic || g_ui_style == UiStyle::Neon) ? 0.0f : 5.0f;
+                rdl->AddRectFilled(rp, rp1, u32(with_alpha(theme.surface, g_ui_style == UiStyle::Neon ? 0.18f : 0.36f)), zr);
             }
-            float rx_c = rp.x + 4.0f;
+            float rx_c = rp.x + (g_ui_style == UiStyle::Neon ? 12.0f : 4.0f);
             for (size_t c = 0; c < ncols; ++c) {
                 const ImVec4 col = is_foc ? theme.text : (c == 0 ? theme.text : with_alpha(theme.text, 0.86f));
                 draw_text_ellipsis(rdl, font, cell_sz, ImVec2(rx_c + 8.0f, rp.y + (row_h - cell_sz) * 0.5f),
@@ -1541,6 +1551,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             leg("Click", "Sort Col");
             leg("Enter", "Select Row");
             leg("^T", "Theme");
+            leg("^Y", "Style");
             leg("Esc", "Cancel");
         }
 
@@ -1701,6 +1712,10 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     apply_base_style(ImGui::GetStyle(), theme);
                     theme_toast_saved = false;
                     theme_toast_ms = SDL_GetTicks();
+                } else if (key == SDLK_Y && (mod & SDL_KMOD_CTRL)) {
+                    set_ui_style_index(g_ui_style_idx + 1);
+                    theme_toast_saved = false;
+                    theme_toast_ms = SDL_GetTicks();
                 } else if (key == SDLK_S && (mod & SDL_KMOD_CTRL)) {
                     if (persist_theme_to_env(kThemeNames[theme_idx])) {
                         theme_toast_saved = true;
@@ -1814,15 +1829,14 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         draw_pill_badge(dl, font, badge_sz, ImVec2(rx, y + (title_sz - badge_sz * 1.48f) * 0.5f),
                         cbuf, theme.surface, theme.border, theme.text_muted);
 
-        dl->AddRectFilled(ImVec2(ix0, y + title_sz * 0.14f), ImVec2(ix0 + 4.5f, y + title_sz * 0.90f),
-                          u32(theme.accent), 2.5f);
-        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + 13.0f, y),
-                           std::max(80.0f, rx - (ix0 + 13.0f) - 12.0f),
+        const float hmark_w = draw_styled_header_mark(dl, ix0, y, title_sz, theme);
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + hmark_w, y),
+                           std::max(80.0f, rx - (ix0 + hmark_w) - 12.0f),
                            u32(theme.text), sanitize_display_text(cfg.question));
         y += title_sz + 4.0f;
         if (!cfg.subtitle.empty()) {
             const float sub_sz = font_size * 0.76f;
-            draw_text_ellipsis(dl, font, sub_sz, ImVec2(ix0 + 13.0f, y), (ix1 - ix0) - 13.0f,
+            draw_text_ellipsis(dl, font, sub_sz, ImVec2(ix0 + hmark_w, y), (ix1 - ix0) - hmark_w,
                                u32(theme.text_muted), sanitize_display_text(cfg.subtitle));
             y += sub_sz + 4.0f;
         }
@@ -1832,8 +1846,7 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float footer_h = std::max(font_size * 1.58f, 44.0f);
         const float ed_bot = cmax.y - pad_y - footer_h - 10.0f;
         const ImVec2 e0(ix0, y), e1(ix1, ed_bot);
-        dl->AddRectFilled(e0, e1, u32(theme.well_bg), 12.0f);
-        dl->AddRect(e0, e1, u32(with_alpha(theme.accent, 0.72f)), 12.0f, 0, 1.4f);
+        draw_styled_well(dl, e0, e1, theme, true);
 
         const float ed_view_h = std::max(40.0f, (e1.y - e0.y) - 16.0f);
         const float ed_sz = font_size * 0.84f;
@@ -1942,8 +1955,7 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const ImVec2 cn0(ok0.x - 10.0f - cn_w, btn_y), cn1(ok0.x - 10.0f, btn_y + btn_h);
         ImGui::SetCursorScreenPos(cn0);
         if (ImGui::InvisibleButton("##write_cancel", ImVec2(cn_w, btn_h))) { cancelled = true; done = true; }
-        dl->AddRectFilled(cn0, cn1, u32(ImGui::IsItemHovered() ? theme.surface_hover : theme.surface), btn_h * 0.5f);
-        dl->AddRect(cn0, cn1, u32(theme.border), btn_h * 0.5f, 0, 1.0f);
+        draw_styled_button(dl, cn0, cn1, theme, false, ImGui::IsItemHovered(), (float)now_ms * 0.001f);
         const ImVec2 cts = font->CalcTextSizeA(btn_sz, FLT_MAX, 0.0f, "Cancel");
         dl->AddText(font, btn_sz, ImVec2(cn0.x + (cn_w - cts.x) * 0.5f, cn0.y + (btn_h - cts.y) * 0.5f),
                     u32(theme.text_muted), "Cancel");
@@ -1966,6 +1978,7 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         leg("Enter", "Newline");
         leg("^V", "Paste");
         leg("^T", "Theme");
+        leg("^Y", "Style");
         leg("Esc", "Cancel");
 
         const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
@@ -2110,6 +2123,10 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     apply_base_style(ImGui::GetStyle(), theme);
                     theme_toast_saved = false;
                     theme_toast_ms = SDL_GetTicks();
+                } else if (key == SDLK_Y && (mod & SDL_KMOD_CTRL)) {
+                    set_ui_style_index(g_ui_style_idx + 1);
+                    theme_toast_saved = false;
+                    theme_toast_ms = SDL_GetTicks();
                 } else if (key == SDLK_S && (mod & SDL_KMOD_CTRL)) {
                     if (persist_theme_to_env(kThemeNames[theme_idx])) {
                         theme_toast_saved = true;
@@ -2205,18 +2222,16 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                             mbuf, with_alpha(mc, 0.16f), with_alpha(mc, 0.45f), mc);
         }
 
-        dl->AddRectFilled(ImVec2(ix0, y + title_sz * 0.14f), ImVec2(ix0 + 4.5f, y + title_sz * 0.90f),
-                          u32(theme.accent2), 2.5f);
-        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + 13.0f, y),
-                           std::max(80.0f, rx - (ix0 + 13.0f) - 12.0f),
+        const float hmark_w = draw_styled_header_mark(dl, ix0, y, title_sz, theme);
+        draw_text_ellipsis(dl, font, title_sz, ImVec2(ix0 + hmark_w, y),
+                           std::max(80.0f, rx - (ix0 + hmark_w) - 12.0f),
                            u32(theme.text), sanitize_display_text(cfg.question));
         y += title_sz + 8.0f;
 
         if (search_open) {
             const float s_sz = font_size * 0.78f, sh = s_sz * 1.65f;
             const ImVec2 sp0(ix0, y), sp1(ix1, y + sh);
-            dl->AddRectFilled(sp0, sp1, u32(theme.well_bg), sh * 0.5f);
-            dl->AddRect(sp0, sp1, u32(theme.accent), sh * 0.5f, 0, 1.4f);
+            draw_styled_search_bar(dl, sp0, sp1, theme, true);
             draw_vec_icon(dl, ImVec2(sp0.x + sh * 0.50f, sp0.y + sh * 0.50f), s_sz * 0.38f, VecIcon::Search, theme.accent);
             const float qx = sp0.x + sh * 0.94f, qy = sp0.y + (sh - s_sz) * 0.5f;
             if (search_query.empty()) {
@@ -2235,8 +2250,7 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float footer_h = std::max(font_size * 1.45f, 38.0f);
         const float body_bot = cmax.y - pad_y - footer_h - 10.0f;
         const ImVec2 b0(ix0, y), b1(ix1, body_bot);
-        dl->AddRectFilled(b0, b1, u32(theme.well_bg), 12.0f);
-        dl->AddRect(b0, b1, u32(theme.border), 12.0f, 0, 1.0f);
+        draw_styled_well(dl, b0, b1, theme, false);
 
         const float view_h = std::max(40.0f, (b1.y - b0.y) - 14.0f);
         const float txt_sz = clampf(font_size * 0.86f, 15.0f, 44.0f);
@@ -2343,6 +2357,7 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         leg("/", "Search");
         if (!match_rows.empty()) leg("n/N", "Next/Prev");
         leg("^T", "Theme");
+        leg("^Y", "Style");
         leg("q", "Quit");
 
         /* Scroll % pill on right */
@@ -2509,8 +2524,7 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
             y += hdr_sz * 1.48f + 12.0f;
         }
         const ImVec2 w0(ix0, y), w1(ix1, cmax.y - pad_y);
-        dl->AddRectFilled(w0, w1, u32(theme.well_bg), 10.0f);
-        dl->AddRect(w0, w1, u32(theme.border), 10.0f, 0, 1.0f);
+        draw_styled_well(dl, w0, w1, theme, false);
         const float csz = clampf(font_size * 0.86f, 15.0f, 44.0f);
         const float lh = csz * 1.44f;
         float cy = w0.y + 12.0f;
@@ -2542,8 +2556,8 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
                 y += lh;
             } else if (ln.rfind("# ", 0) == 0) {
                 const float h1 = body_sz * 1.48f;
-                dl->AddRectFilled(ImVec2(ix0, y + h1 * 0.14f), ImVec2(ix0 + 4.5f, y + h1 * 0.88f), u32(theme.accent), 2.5f);
-                draw_text_ellipsis(dl, font, h1, ImVec2(ix0 + 14.0f, y), iw - 14.0f, u32(theme.heading), ln.substr(2));
+                const float hmark_w = draw_styled_header_mark(dl, ix0, y, h1, theme);
+                draw_text_ellipsis(dl, font, h1, ImVec2(ix0 + hmark_w, y), iw - hmark_w, u32(theme.heading), ln.substr(2));
                 y += h1 + 10.0f;
             } else if (ln.rfind("## ", 0) == 0) {
                 const float h2 = body_sz * 1.22f;

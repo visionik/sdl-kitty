@@ -2370,7 +2370,7 @@ EOF
         shift
         [ "$#" -gt 0 ] && shift
         ;;
-      --feed|--theme|--font-size)
+      --feed|--theme|--style|--ui-style|--font-size)
         prog_args+=("$1" "${2:-}")
         shift
         [ "$#" -gt 0 ] && shift
@@ -2531,7 +2531,7 @@ EOF
         pass_args+=("$a")
         skip_next=1
         ;;
-      --font-size|--theme|--subtitle|--tab|--default|--limit|--selected)
+      --font-size|--theme|--style|--ui-style|--subtitle|--tab|--default|--limit|--selected)
         pass_args+=("$a")
         skip_next=1
         ;;
@@ -2681,7 +2681,7 @@ EOF
 # sdlk confirm / input / slider / spin — standalone Retina shell widgets
 # ---------------------------------------------------------------------------
 cmd_confirm() {
-  local def_ans="yes" yes_lbl="Yes" no_lbl="No" subtitle="" theme="" font_sz=""
+  local def_ans="yes" yes_lbl="Yes" no_lbl="No" subtitle="" theme="" ui_style="" font_sz=""
   local json_out=0 question=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2694,7 +2694,8 @@ Render a compact Retina Yes/No confirmation modal (or [Y/n] prompt outside Kitty
   --affirmative TEXT     Custom affirmative button/option (alias: --yes-label; supports "Label|Subtitle")
   --negative TEXT        Custom negative button/option (alias: --no-label; supports "Label|Subtitle")
   --subtitle TEXT        Optional description under the heading
-  --theme NAME           Card theme (tokyo, catppuccin, nord, amber, light)
+  --theme NAME           Color theme (tokyo, catppuccin, nord, amber, light)
+  --style NAME           UI style (modern, classic, neon, minimal, glass)
   --font-size PX         Override font size in pixels
   --json                 Emit structured JSON: {"confirmed":bool,"cancelled":bool,"answer":"yes"|"no"|null}
 
@@ -2731,6 +2732,12 @@ EOF
         shift; [ $# -gt 0 ] && shift
         ;;
       --theme=*) theme="${1#--theme=}"; shift ;;
+      --style|--ui-style)
+        ui_style="${2:-}"
+        shift; [ $# -gt 0 ] && shift
+        ;;
+      --style=*) ui_style="${1#--style=}"; shift ;;
+      --ui-style=*) ui_style="${1#--ui-style=}"; shift ;;
       --font-size)
         font_sz="${2:-}"
         shift; [ $# -gt 0 ] && shift
@@ -2764,6 +2771,7 @@ EOF
       local ask_args=(--confirm --default "$def_idx")
       [ -n "$subtitle" ] && ask_args+=(--subtitle "$subtitle")
       [ -n "$theme" ]    && ask_args+=(--theme "$theme")
+      [ -n "$ui_style" ] && ask_args+=(--style "$ui_style")
       [ -n "$font_sz" ]  && ask_args+=(--font-size "$font_sz")
       ask_args+=("$question" "$yes_lbl" "$no_lbl")
       run_imgui_ask "${ask_args[@]}" || rc=$?
@@ -2772,6 +2780,7 @@ EOF
       [ "$def_idx" -eq 1 ] && cargs+=(--default-no)
       [ -n "$subtitle" ] && cargs+=(--subtitle "$subtitle")
       [ -n "$theme" ]    && cargs+=(--theme "$theme")
+      [ -n "$ui_style" ] && cargs+=(--style "$ui_style")
       [ -n "$font_sz" ]  && cargs+=(--font-size "$font_sz")
       run_imgui_card "confirm" "${cargs[@]}" "$question" || rc=$?
     fi
@@ -2835,7 +2844,7 @@ EOF
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     case "$a" in
       --password) password=1 ;;
-      --placeholder|--value|--char-limit|--subtitle|--theme|--font-size|--out|-o) skip=1 ;;
+      --placeholder|--value|--char-limit|--subtitle|--theme|--style|--ui-style|--font-size|--out|-o) skip=1 ;;
       -*) ;;
       *) prompt="$a" ;;
     esac
@@ -2881,14 +2890,14 @@ EOF
 }
 
 cmd_spin() {
-  local title="Working..." subtitle="" theme="" show_output=0 show_error=0
+  local title="Working..." subtitle="" theme="" ui_style="" show_output=0 show_error=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk spin [--title TEXT] [--subtitle TEXT] [--show-output] [--show-error] [--theme NAME] -- <command...>
+Usage: sdlk spin [--title TEXT] [--subtitle TEXT] [--show-output] [--show-error] [--theme NAME] [--style NAME] -- <command...>
 
-Run <command...> behind a Retina glassmorphic spinner card (indeterminate comet bar + live elapsed timer).
+Run <command...> behind a Retina spinner card (indeterminate bar + live elapsed timer).
 Exits with <command...>'s exit status.
 EOF
         return 0
@@ -2899,6 +2908,9 @@ EOF
       --subtitle=*)  subtitle="${1#--subtitle=}"; shift ;;
       --theme)       theme="${2:-}"; shift 2 ;;
       --theme=*)     theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift 2 ;;
+      --style=*)     ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)  ui_style="${1#--ui-style=}"; shift ;;
       --show-output) show_output=1; shift ;;
       --show-error)  show_error=1; shift ;;
       --spinner)     shift 2 ;;
@@ -2935,6 +2947,7 @@ EOF
   local extra=()
   [ -n "$subtitle" ] && extra+=(--subtitle "$subtitle")
   [ -n "$theme" ] && extra+=(--theme "$theme")
+  [ -n "$ui_style" ] && extra+=(--style "$ui_style")
 
   {
     printf '0 %s\n' "$title"
@@ -2996,12 +3009,12 @@ EOF
 # ---------------------------------------------------------------------------
 
 cmd_file() {
-  local start_path="." show_all=0 want_file=1 want_dir=0 theme="" subtitle=""
+  local start_path="." show_all=0 want_file=1 want_dir=0 theme="" ui_style="" subtitle=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk file [--all|-a] [--file] [--directory] [--theme NAME] [PATH]
+Usage: sdlk file [--all|-a] [--file] [--directory] [--theme NAME] [--style NAME] [PATH]
 
 Open a Finder/Raycast-style Retina file browser with live PNG/BMP artwork & code previews.
 Prints the selected absolute path to stdout (exit 0 on pick, 255 on Esc).
@@ -3015,6 +3028,9 @@ EOF
       --no-directory)    want_dir=0; shift ;;
       --theme)           theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)         theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)         ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)      ui_style="${1#--ui-style=}"; shift ;;
       --subtitle)        subtitle="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --subtitle=*)      subtitle="${1#--subtitle=}"; shift ;;
       --height|--cursor|--padding|--timeout) shift; [ $# -gt 0 ] && shift ;;
@@ -3037,6 +3053,7 @@ EOF
       fargs+=(--file-only)
     fi
     [ -n "$theme" ] && fargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && fargs+=(--style "$ui_style")
     [ -n "$subtitle" ] && fargs+=(--subtitle "$subtitle")
     run_imgui_panel "file" "${fargs[@]}" || rc=$?
     if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
@@ -3075,12 +3092,12 @@ EOF
 }
 
 cmd_table() {
-  local in_file="" sep="," title="Table" theme="" static_print=0 ret_col=0
+  local in_file="" sep="," title="Table" theme="" ui_style="" static_print=0 ret_col=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--return-column N] [--theme NAME] ["Title"]
+Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--return-column N] [--theme NAME] [--style NAME] ["Title"]
 
 Render an interactive Retina CSV/TSV table (clickable column sorting, '/' filter, smooth scroll)
 and print the selected row (or 1-based column with --return-column) to stdout.
@@ -3097,6 +3114,9 @@ EOF
       --return-column=*)   ret_col="${1#--return-column=}"; shift ;;
       --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)           theme="${1#--theme=}"; shift ;;
+      --style|--ui-style)  ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)           ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)        ui_style="${1#--ui-style=}"; shift ;;
       --header|--title)    title="${2:-Table}"; shift; [ $# -gt 0 ] && shift ;;
       --header=*|--title=*) title="${1#*=}"; shift ;;
       -c|--columns|-w|--widths|--height|-b|--border|--timeout) shift; [ $# -gt 0 ] && shift ;;
@@ -3120,6 +3140,7 @@ EOF
   if can_use_gui_widget; then
     local targs=(--table --input-file "$in_file" --separator "$sep")
     [ -n "$theme" ] && targs+=(--theme "$theme")
+    [ -n "$ui_style" ] && targs+=(--style "$ui_style")
     if [ "$static_print" -eq 1 ]; then
       if [ -t 1 ]; then
         local nlines=0
@@ -3184,14 +3205,14 @@ EOF
 }
 
 cmd_write() {
-  local header="Write" subtitle="" placeholder="" value="" theme="" char_limit=0 show_ln=0
+  local header="Write" subtitle="" placeholder="" value="" theme="" ui_style="" char_limit=0 show_ln=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk write [--header TEXT] [--placeholder TEXT] [--value TEXT] [--char-limit N] [--show-line-numbers] [--theme NAME]
+Usage: sdlk write [--header TEXT] [--placeholder TEXT] [--value TEXT] [--char-limit N] [--show-line-numbers] [--theme NAME] [--style NAME]
 
-Open a Retina multi-line glass editor (Ctrl+D or Submit button confirms; Esc cancels)
+Open a Retina multi-line editor (Ctrl+D or Submit button confirms; Esc cancels)
 and print the entered text to stdout.
 EOF
         return 0
@@ -3209,6 +3230,9 @@ EOF
       --show-line-numbers) show_ln=1; shift ;;
       --theme)           theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)         theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)         ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)      ui_style="${1#--ui-style=}"; shift ;;
       --width|--height|--prompt|--cursor-mode|--max-lines|--timeout) shift; [ $# -gt 0 ] && shift ;;
       --width=*|--height=*|--prompt=*|--cursor-mode=*|--max-lines=*|--timeout=*|--show-cursor-line|--no-show-help|--show-help|--*.foreground*|--*.background*) shift ;;
       -*)                shift ;;
@@ -3233,6 +3257,7 @@ EOF
     [ "$show_ln" -eq 1 ]  && wargs+=(--show-line-numbers)
     [ -n "$subtitle" ]    && wargs+=(--subtitle "$subtitle")
     [ -n "$theme" ]       && wargs+=(--theme "$theme")
+    [ -n "$ui_style" ]    && wargs+=(--style "$ui_style")
     run_imgui_panel "write" "${wargs[@]}" "$header" || rc=$?
     if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
       cat "$out_file"
@@ -3250,12 +3275,12 @@ EOF
 }
 
 cmd_pager() {
-  local in_file="" title="Viewer" theme="" show_ln=0
+  local in_file="" title="Viewer" theme="" ui_style="" show_ln=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: cmd | sdlk pager [--show-line-numbers] [--title TEXT] [--theme NAME]
+Usage: cmd | sdlk pager [--show-line-numbers] [--title TEXT] [--theme NAME] [--style NAME]
        sdlk pager [--show-line-numbers] FILE
 
 Open a smooth-scrolling Retina document/diff viewer with live '/' search & diff highlighting.
@@ -3267,6 +3292,9 @@ EOF
       --title=*|--header=*) title="${1#*=}"; shift ;;
       --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)           theme="${1#--theme=}"; shift ;;
+      --style|--ui-style)  ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)           ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)        ui_style="${1#--ui-style=}"; shift ;;
       --soft-wrap|--no-soft-wrap|--show-help|--no-show-help|--*.foreground*|--*.background*) shift ;;
       --timeout)           shift; [ $# -gt 0 ] && shift ;;
       --timeout=*)         shift ;;
@@ -3290,6 +3318,7 @@ EOF
     local pargs=(--pager --input-file "$in_file")
     [ "$show_ln" -eq 1 ] && pargs+=(--show-line-numbers)
     [ -n "$theme" ] && pargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && pargs+=(--style "$ui_style")
     run_imgui_panel "pager" "${pargs[@]}" "$title"
     local rc=$?
     [ -n "$tmp_in" ] && rm -f "$tmp_in"
@@ -3305,15 +3334,15 @@ EOF
 }
 
 cmd_format() {
-  local fmt_type="markdown" lang="" theme="" force_ansi=0 force_retina=0
+  local fmt_type="markdown" lang="" theme="" ui_style="" force_ansi=0 force_retina=0
   local text_args=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--ansi|--retina]
+Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--style NAME] [--ansi|--retina]
 
-Render Markdown or code as an inline Retina glass card in terminal scrollback when writing
+Render Markdown or code as an inline Retina card in terminal scrollback when writing
 directly to a Kitty TTY, or emit clean text/ANSI when piped.
 EOF
         return 0
@@ -3324,6 +3353,9 @@ EOF
       --language=*)    lang="${1#--language=}"; shift ;;
       --theme)         theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)       theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)       ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)    ui_style="${1#--ui-style=}"; shift ;;
       --ansi)          force_ansi=1; shift ;;
       --retina)        force_retina=1; shift ;;
       --strip-ansi)    shift ;;
@@ -3348,6 +3380,7 @@ EOF
     [ "$want_r" -lt 7 ] && want_r=7
     local rargs=(--render --kind "$fmt_type" --input-file "$tmp_in")
     [ -n "$theme" ] && rargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && rargs+=(--style "$ui_style")
     [ -n "$lang" ] && rargs+=("$lang")
     run_imgui_inline_card "$want_r" "${rargs[@]}"
     local rc=$?
@@ -3374,15 +3407,15 @@ EOF
 }
 
 cmd_style() {
-  local border="rounded" theme="" force_ansi=0 force_retina=0
+  local border="rounded" theme="" ui_style="" force_ansi=0 force_retina=0
   local lines=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk style [--border rounded|double|thick|normal|none] [--theme NAME] [--ansi|--retina] "Text" ...
+Usage: sdlk style [--border rounded|double|thick|normal|none] [--theme NAME] [--style NAME] [--ansi|--retina] "Text" ...
 
-Render a Retina glass banner card in terminal scrollback when writing directly to a Kitty TTY,
+Render a Retina banner card in terminal scrollback when writing directly to a Kitty TTY,
 or emit a clean Unicode bordered box when captured/piped (so `sdlk join` composes seamlessly!).
 EOF
         return 0
@@ -3391,6 +3424,9 @@ EOF
       --border=*)      border="${1#--border=}"; shift ;;
       --theme)         theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)       theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)       ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)    ui_style="${1#--ui-style=}"; shift ;;
       --ansi)          force_ansi=1; shift ;;
       --retina)        force_retina=1; shift ;;
       --foreground|--background|--border-foreground|--border-background|--align|--height|--width|--margin|--padding) shift; [ $# -gt 0 ] && shift ;;
@@ -3425,6 +3461,7 @@ EOF_STYLE_ARG
     [ "$want_r" -lt 6 ] && want_r=6
     local sargs=(--render --kind style --border "$border" --input-file "$tmp_in")
     [ -n "$theme" ] && sargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && sargs+=(--style "$ui_style")
     run_imgui_inline_card "$want_r" "${sargs[@]}"
     local rc=$?
     rm -f "$tmp_in"
@@ -3475,13 +3512,13 @@ EOF_STYLE_ARG
 }
 
 cmd_join() {
-  local horiz=1 theme="" retina=0
+  local horiz=1 theme="" ui_style="" retina=0
   local blocks=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk join [--horizontal|--vertical] [--retina] [--theme NAME] "BLOCK1" "BLOCK2" ...
+Usage: sdlk join [--horizontal|--vertical] [--retina] [--theme NAME] [--style NAME] "BLOCK1" "BLOCK2" ...
 
 Join multi-line text blocks horizontally or vertically (100% standalone `gum join` drop-in).
 EOF
@@ -3492,6 +3529,9 @@ EOF
       --retina)     retina=1; shift ;;
       --theme)      theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)    theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)    ui_style="${1#--style=}"; shift ;;
+      --ui-style=*) ui_style="${1#--ui-style=}"; shift ;;
       --align)      shift; [ $# -gt 0 ] && shift ;;
       --align=*)    shift ;;
       -*)           shift ;;
@@ -3551,7 +3591,10 @@ EOF
   fi
 
   if [ "$retina" -eq 1 ] && can_use_gui_widget; then
-    printf '%s\n' "$joined" | cmd_style --retina ${theme:+--theme "$theme"} --border rounded
+    local jstyle_args=(--retina --border rounded)
+    [ -n "$theme" ] && jstyle_args+=(--theme "$theme")
+    [ -n "$ui_style" ] && jstyle_args+=(--style "$ui_style")
+    printf '%s\n' "$joined" | cmd_style "${jstyle_args[@]}"
   else
     printf '%s\n' "$joined"
   fi
@@ -3690,7 +3733,7 @@ EOF
     choose|filter)
       local is_filter=0
       [ "$sub" = "filter" ] && is_filter=1
-      local header="" subtitle="" placeholder="" theme="" multi=0 limit=0 preview=0
+      local header="" subtitle="" placeholder="" theme="" ui_style="" multi=0 limit=0 preview=0
       local selected_args=() items=()
       while [ $# -gt 0 ]; do
         case "$1" in
@@ -3702,6 +3745,9 @@ EOF
           --placeholder=*)   placeholder="${1#--placeholder=}"; shift ;;
           --theme)           theme="${2:-}"; shift 2 ;;
           --theme=*)         theme="${1#--theme=}"; shift ;;
+          --style|--ui-style) ui_style="${2:-}"; shift 2 ;;
+          --style=*)         ui_style="${1#--style=}"; shift ;;
+          --ui-style=*)      ui_style="${1#--ui-style=}"; shift ;;
           --no-limit)        multi=1; limit=0; shift ;;
           --limit)           limit="${2:-1}"; [ "$limit" -ne 1 ] && multi=1; shift 2 ;;
           --limit=*)         limit="${1#--limit=}"; [ "$limit" -ne 1 ] && multi=1; shift ;;
@@ -3738,6 +3784,7 @@ EOF
         [ -n "$subtitle" ] && args+=(--subtitle "$subtitle")
         [ -n "$placeholder" ] && args+=(--placeholder "$placeholder")
         [ -n "$theme" ] && args+=(--theme "$theme")
+        [ -n "$ui_style" ] && args+=(--style "$ui_style")
         [ "${#selected_args[@]}" -gt 0 ] && args+=("${selected_args[@]}")
         local out_file rc=0
         out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-gum)"
@@ -3776,7 +3823,7 @@ EOF
       ;;
 
     confirm)
-      local prompt="Are you sure?" aff="Yes" neg="No" def_yes=1 subtitle="" theme=""
+      local prompt="Are you sure?" aff="Yes" neg="No" def_yes=1 subtitle="" theme="" ui_style=""
       while [ $# -gt 0 ]; do
         case "$1" in
           --affirmative)   aff="${2:-Yes}"; shift 2 ;;
@@ -3791,6 +3838,9 @@ EOF
           --subtitle=*)    subtitle="${1#--subtitle=}"; shift ;;
           --theme)         theme="${2:-}"; shift 2 ;;
           --theme=*)       theme="${1#--theme=}"; shift ;;
+          --style|--ui-style) ui_style="${2:-}"; shift 2 ;;
+          --style=*)       ui_style="${1#--style=}"; shift ;;
+          --ui-style=*)    ui_style="${1#--ui-style=}"; shift ;;
           --timeout)       shift 2 ;;
           --timeout=*|--show-help|--no-show-help|--*.foreground*|--*.background*) shift ;;
           -*)              shift ;;
@@ -3801,6 +3851,7 @@ EOF
       [ "$def_yes" -eq 0 ] && cargs+=(--default-no)
       [ -n "$subtitle" ] && cargs+=(--subtitle "$subtitle")
       [ -n "$theme" ] && cargs+=(--theme "$theme")
+      [ -n "$ui_style" ] && cargs+=(--style "$ui_style")
       local rc=0
       cmd_confirm "${cargs[@]}" "$prompt" || rc=$?
       [ "$rc" -eq 255 ] && return 130
@@ -3808,7 +3859,7 @@ EOF
       ;;
 
     input)
-      local prompt="" header="" placeholder="" value="" subtitle="" theme="" password=0 char_limit=0
+      local prompt="" header="" placeholder="" value="" subtitle="" theme="" ui_style="" password=0 char_limit=0
       while [ $# -gt 0 ]; do
         case "$1" in
           --header)        header="${2:-}"; shift 2 ;;
@@ -3823,6 +3874,9 @@ EOF
           --subtitle=*)    subtitle="${1#--subtitle=}"; shift ;;
           --theme)         theme="${2:-}"; shift 2 ;;
           --theme=*)       theme="${1#--theme=}"; shift ;;
+          --style|--ui-style) ui_style="${2:-}"; shift 2 ;;
+          --style=*)       ui_style="${1#--style=}"; shift ;;
+          --ui-style=*)    ui_style="${1#--ui-style=}"; shift ;;
           --password)      password=1; shift ;;
           --char-limit)    char_limit="${2:-256}"; shift 2 ;;
           --char-limit=*)  char_limit="${1#--char-limit=}"; shift ;;
@@ -3840,6 +3894,7 @@ EOF
       [ -n "$value" ] && iargs+=(--value "$value")
       [ -n "$subtitle" ] && iargs+=(--subtitle "$subtitle")
       [ -n "$theme" ] && iargs+=(--theme "$theme")
+      [ -n "$ui_style" ] && iargs+=(--style "$ui_style")
       [ "$password" -eq 1 ] && iargs+=(--password)
       [ "$char_limit" -gt 0 ] && iargs+=(--char-limit "$char_limit")
       local rc=0
@@ -4010,6 +4065,7 @@ EOF
   [ -n "${SDL_KITTY_TRANSMIT:-}" ] && keys+=(SDL_KITTY_TRANSMIT)
   [ -n "${SDL_KITTY_ZLIB_LEVEL:-}" ] && keys+=(SDL_KITTY_ZLIB_LEVEL)
   [ -n "${SDL_KITTY_ASK_THEME:-}" ] && keys+=(SDL_KITTY_ASK_THEME)
+  [ -n "${SDL_KITTY_ASK_STYLE:-}" ] && keys+=(SDL_KITTY_ASK_STYLE)
   [ -n "${MAME_ROMPATH:-}" ] && keys+=(MAME_ROMPATH)
 
   local k v first=1
@@ -4045,6 +4101,7 @@ _config_resolve_key() {
     snap-dir|snap_dir|SDLK_MAME_SNAP_DIR) echo "SDLK_MAME_SNAP_DIR" ;;
     mame|mame-bin|SDLK_MAME_BIN)      echo "SDLK_MAME_BIN" ;;
     theme|SDL_KITTY_ASK_THEME)        echo "SDL_KITTY_ASK_THEME" ;;
+    style|ui-style|SDL_KITTY_ASK_STYLE) echo "SDL_KITTY_ASK_STYLE" ;;
     font-size|SDL_KITTY_ASK_FONT_SIZE) echo "SDL_KITTY_ASK_FONT_SIZE" ;;
     hud|SDL_KITTY_HUD)                echo "SDL_KITTY_HUD" ;;
     transmit|SDL_KITTY_TRANSMIT)      echo "SDL_KITTY_TRANSMIT" ;;
@@ -4084,6 +4141,7 @@ Keys (short aliases or raw SDL_*/SDLK_* env vars):
   snap-dir     SDLK_MAME_SNAP_DIR (MAME artwork/snapshots directory)
   mame         SDLK_MAME_BIN (path to MAME binary)
   theme        SDL_KITTY_ASK_THEME (tokyo|catppuccin|nord|amber|light)
+  style        SDL_KITTY_ASK_STYLE (modern|classic|neon|minimal|glass)
   hud          SDL_KITTY_HUD (1 or pos=...,theme=...)
   transmit     SDL_KITTY_TRANSMIT (shm|zlib|direct)
   zlib-level   SDL_KITTY_ZLIB_LEVEL (1..9)
@@ -4123,6 +4181,11 @@ EOF
           tokyo|catppuccin|nord|amber|light) ;;
           *) err "Invalid theme '${val}' (choose: tokyo, catppuccin, nord, amber, light)"; return 2 ;;
         esac
+      elif [ "$envk" = "SDL_KITTY_ASK_STYLE" ]; then
+        case "$val" in
+          modern|classic|neon|minimal|glass) ;;
+          *) err "Invalid style '${val}' (choose: modern, classic, neon, minimal, glass)"; return 2 ;;
+        esac
       fi
       set_config_env_var "$envk" "$val"
       ok "Saved ${envk}=${val} in ${CONFIG_ENV_FILE}"
@@ -4153,7 +4216,7 @@ EOF
       done
       local exists="false"
       [ -r "$CONFIG_ENV_FILE" ] && exists="true"
-      local keys=(MAME_ROMPATH SDLK_ROMS_DIR SDLK_MAME_SNAP_DIR SDLK_MAME_BIN SDL_KITTY_ASK_THEME SDL_KITTY_HUD SDL_KITTY_TRANSMIT SDL_KITTY_ZLIB_LEVEL SDL_KITTY_ASK_FONT_SIZE)
+      local keys=(MAME_ROMPATH SDLK_ROMS_DIR SDLK_MAME_SNAP_DIR SDLK_MAME_BIN SDL_KITTY_ASK_THEME SDL_KITTY_ASK_STYLE SDL_KITTY_HUD SDL_KITTY_TRANSMIT SDL_KITTY_ZLIB_LEVEL SDL_KITTY_ASK_FONT_SIZE)
       if [ "$json_out" -eq 1 ]; then
         printf '{"file":'; json_str "$CONFIG_ENV_FILE"
         printf ',"exists":%s,"effective":{' "$exists"
@@ -5160,31 +5223,35 @@ _sdlk_completions() {
         COMPREPLY=( $(compgen -W "choose filter confirm input write spin file table pager format style join log version" -- "$cur") )
       elif [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
+        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
       fi
       ;;
     file|table|write|pager|format|style|join|input|slider|spin)
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
+        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
       elif [ "$cmd" = "file" ]; then
-        COMPREPLY=( $(compgen -W "--all --directory --file --cursor --height --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--all --directory --file --cursor --height --theme --style" -- "$cur") )
       elif [ "$cmd" = "table" ]; then
-        COMPREPLY=( $(compgen -W "--separator --file --print --return-column --height --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--separator --file --print --return-column --height --theme --style" -- "$cur") )
       elif [ "$cmd" = "write" ]; then
-        COMPREPLY=( $(compgen -W "--header --placeholder --value --char-limit --show-line-numbers --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--header --placeholder --value --char-limit --show-line-numbers --theme --style" -- "$cur") )
       elif [ "$cmd" = "pager" ]; then
-        COMPREPLY=( $(compgen -W "--show-line-numbers --title --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--show-line-numbers --title --theme --style" -- "$cur") )
       elif [ "$cmd" = "format" ]; then
-        COMPREPLY=( $(compgen -W "--type --language --ansi --retina --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--type --language --ansi --retina --theme --style" -- "$cur") )
       elif [ "$cmd" = "style" ]; then
-        COMPREPLY=( $(compgen -W "--border --ansi --retina --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--border --ansi --retina --theme --style" -- "$cur") )
       elif [ "$cmd" = "join" ]; then
-        COMPREPLY=( $(compgen -W "--horizontal --vertical --retina --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--horizontal --vertical --retina --theme --style" -- "$cur") )
       elif [ "$cmd" = "input" ]; then
-        COMPREPLY=( $(compgen -W "--placeholder --value --password --char-limit --header --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--placeholder --value --password --char-limit --header --theme --style" -- "$cur") )
       elif [ "$cmd" = "slider" ]; then
-        COMPREPLY=( $(compgen -W "--min --max --step --value --unit --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--min --max --step --value --unit --theme --style" -- "$cur") )
       elif [ "$cmd" = "spin" ]; then
-        COMPREPLY=( $(compgen -W "--title --show-output --show-error --theme" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--title --show-output --show-error --theme --style" -- "$cur") )
       fi
       ;;
     log)
@@ -5201,24 +5268,30 @@ _sdlk_completions() {
     ask)
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
+        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
       else
-        COMPREPLY=( $(compgen -W "--multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --tab" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --style --tab" -- "$cur") )
       fi
       ;;
     confirm)
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
+        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
       elif [ "$prev" = "--default" ]; then
         COMPREPLY=( $(compgen -W "yes no" -- "$cur") )
       else
-        COMPREPLY=( $(compgen -W "--default --yes-label --no-label --subtitle --theme --font-size --json" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--default --yes-label --no-label --subtitle --theme --style --font-size --json" -- "$cur") )
       fi
       ;;
     progress)
       if [ "$prev" = "--theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
+        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
       else
-        COMPREPLY=( $(compgen -W "--indeterminate --wait --auto-close --feed --subtitle --theme --font-size" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--indeterminate --wait --auto-close --feed --subtitle --theme --style --font-size" -- "$cur") )
       fi
       ;;
     run)
@@ -5228,9 +5301,11 @@ _sdlk_completions() {
       if [ "$COMP_CWORD" -eq 2 ]; then
         COMPREPLY=( $(compgen -W "show get set unset path" -- "$cur") )
       elif [ "$COMP_CWORD" -eq 3 ]; then
-        COMPREPLY=( $(compgen -W "rompath roms-dir snap-dir mame theme hud transmit zlib-level font-size" -- "$cur") )
+        COMPREPLY=( $(compgen -W "rompath roms-dir snap-dir mame theme style hud transmit zlib-level font-size" -- "$cur") )
       elif [ "$prev" = "theme" ]; then
         COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "style" ]; then
+        COMPREPLY=( $(compgen -W "modern classic neon minimal glass" -- "$cur") )
       elif [ "$prev" = "transmit" ]; then
         COMPREPLY=( $(compgen -W "shm zlib direct" -- "$cur") )
       fi
@@ -5300,27 +5375,27 @@ _sdlk() {
       _values 'mame' --hud --last --list --recent --json
       ;;
     ask)
-      _values 'ask' --multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --tab
+      _values 'ask' --multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --style --tab
       ;;
     confirm)
-      _values 'confirm' --default --yes-label --no-label --subtitle --theme --font-size --json
+      _values 'confirm' --default --yes-label --no-label --subtitle --theme --style --font-size --json
       ;;
     gum)
       _values 'gum subcommand' choose filter confirm input write spin file table pager format style join log version
       ;;
-    file)    _values 'file' --all --directory --file --cursor --height --theme ;;
-    table)   _values 'table' --separator --file --print --return-column --height --theme ;;
-    write)   _values 'write' --header --placeholder --value --char-limit --show-line-numbers --theme ;;
-    pager)   _values 'pager' --show-line-numbers --title --theme ;;
-    format)  _values 'format' --type --language --ansi --retina --theme ;;
-    style)   _values 'style' --border --ansi --retina --theme ;;
-    join)    _values 'join' --horizontal --vertical --retina --theme ;;
+    file)    _values 'file' --all --directory --file --cursor --height --theme --style ;;
+    table)   _values 'table' --separator --file --print --return-column --height --theme --style ;;
+    write)   _values 'write' --header --placeholder --value --char-limit --show-line-numbers --theme --style ;;
+    pager)   _values 'pager' --show-line-numbers --title --theme --style ;;
+    format)  _values 'format' --type --language --ansi --retina --theme --style ;;
+    style)   _values 'style' --border --ansi --retina --theme --style ;;
+    join)    _values 'join' --horizontal --vertical --retina --theme --style ;;
     log)     _values 'log' --level --time --structured --file ;;
-    input)   _values 'input' --placeholder --value --password --char-limit --header --theme ;;
-    slider)  _values 'slider' --min --max --step --value --unit --theme ;;
-    spin)    _values 'spin' --title --show-output --show-error --theme ;;
+    input)   _values 'input' --placeholder --value --password --char-limit --header --theme --style ;;
+    slider)  _values 'slider' --min --max --step --value --unit --theme --style ;;
+    spin)    _values 'spin' --title --show-output --show-error --theme --style ;;
     progress)
-      _values 'progress' --indeterminate --wait --auto-close --feed --subtitle --theme --font-size
+      _values 'progress' --indeterminate --wait --auto-close --feed --subtitle --theme --style --font-size
       ;;
     run)
       _values 'run' --hud --timeout
@@ -5329,9 +5404,11 @@ _sdlk() {
       if (( CURRENT == 3 )); then
         _values 'action' show get set unset path
       elif (( CURRENT == 4 )); then
-        _values 'key' rompath roms-dir snap-dir mame theme hud transmit zlib-level font-size
+        _values 'key' rompath roms-dir snap-dir mame theme style hud transmit zlib-level font-size
       elif [[ "$words[4]" == "theme" ]]; then
         _values 'theme' tokyo catppuccin nord amber light
+      elif [[ "$words[4]" == "style" ]]; then
+        _values 'style' modern classic neon minimal glass
       elif [[ "$words[4]" == "transmit" ]]; then
         _values 'transmit' shm zlib direct
       fi
@@ -5396,11 +5473,15 @@ complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l yes-label -d "Custo
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l no-label -d "Custom No label"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l json -d "Emit structured JSON confirmation"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l style -a "modern classic neon minimal glass" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l style -a "modern classic neon minimal glass" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l indeterminate -d "Sliding comet bar until percentage arrives"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l wait -d "Keep card open until Close/Esc"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l auto-close -d "Auto-close delay in ms"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l feed -d "Read protocol from file or FIFO"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l style -a "modern classic neon minimal glass" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from run" -l timeout -d "Stop child after N seconds"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l json -d "Emit JSON env map"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l fish -d "Emit fish set -gx exports"

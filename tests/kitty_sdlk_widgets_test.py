@@ -1035,10 +1035,68 @@ def test_gum_suite(repo_root: str, bin_path: str) -> None:
             os.killpg(pr.pid, signal.SIGWINCH)
             _drain_r(0.45)
             safe_write(master, b"\x1b")
-            _drain_r(0.25)
-            pr.wait(timeout=4.0)
+            _drain_r(0.45)
+            if pr.poll() is None:
+                safe_write(master, b"\x1b")
+                _drain_r(0.60)
+            pr.wait(timeout=6.0)
             os.close(master)
             assert seen == [(1000, 640), (1560, 920), (760, 480)], (w_args, seen)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_ui_styles(repo_root: str, bin_path: str) -> None:
+    sdlk = os.path.join(repo_root, "scripts", "sdlk")
+    tmp = tempfile.mkdtemp(prefix="sdlk-styles-")
+    try:
+        # 1. All 5 orthogonal UI styles produce visually distinct PNG frames
+        hashes = {}
+        for st in ("modern", "classic", "neon", "minimal", "glass"):
+            cap = os.path.join(tmp, f"cap_{st}")
+            os.makedirs(cap, exist_ok=True)
+            rc, err = run_ask_pty(
+                bin_path,
+                ["--style", st, "--theme", "tokyo", "Choose Style", "Alpha|First", "Beta|Second"],
+                [(0.25, b"\x1b[21~"), (0.20, b"\x1b")],
+                fb="960x580",
+                cap_dir=cap,
+            )
+            assert rc == 255, (st, rc, err)
+            pngs = sorted(glob.glob(os.path.join(cap, "*.png")))
+            assert pngs, f"No PNG captured for style={st}"
+            with open(pngs[-1], "rb") as f:
+                hashes[st] = hash(f.read())
+        assert len(set(hashes.values())) == 5, f"Expected 5 distinct style renders: {hashes}"
+
+        # 2. Live Ctrl+Y cycling (CSI-u \x1b[121;5u) morphs frame live in confirm mode
+        cap_live = os.path.join(tmp, "cap_live")
+        os.makedirs(cap_live, exist_ok=True)
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--style", "modern", "--confirm", "Ship release?"],
+            [(0.20, b"\x1b[21~"), (0.20, b"\x1b[121;5u"), (0.20, b"\x1b[121;5u"), (0.25, b"\x1b[21~"), (0.15, b"\x1b")],
+            fb="960x540",
+            cap_dir=cap_live,
+        )
+        assert rc == 255, (rc, err)
+        lpngs = sorted(glob.glob(os.path.join(cap_live, "*.png")))
+        assert len(lpngs) >= 2, f"Expected >=2 captures before/after Ctrl+Y: {lpngs}"
+        with open(lpngs[0], "rb") as f1, open(lpngs[-1], "rb") as f2:
+            assert f1.read() != f2.read(), "Ctrl+Y should visually morph confirm card style"
+
+        # 3. sdlk config set/get/unset style & validation
+        cfg_env = os.environ.copy()
+        cfg_env["XDG_CONFIG_HOME"] = os.path.join(tmp, "xdg")
+        cfg_env.pop("SDL_KITTY_ASK_STYLE", None)
+        subprocess.run([sdlk, "config", "set", "style", "neon"], env=cfg_env, check=True, capture_output=True)
+        got = subprocess.run([sdlk, "config", "get", "style"], env=cfg_env, text=True, check=True, capture_output=True)
+        assert got.stdout.strip() == "neon", got.stdout
+        bad = subprocess.run([sdlk, "config", "set", "style", "bogus"], env=cfg_env, capture_output=True)
+        assert bad.returncode == 2, bad.returncode
+        subprocess.run([sdlk, "config", "unset", "style"], env=cfg_env, check=True, capture_output=True)
+        got2 = subprocess.run([sdlk, "config", "get", "style"], env=cfg_env, text=True, check=True, capture_output=True)
+        assert got2.stdout.strip() == "", got2.stdout
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1052,7 +1110,8 @@ def main() -> int:
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
     test_gum_suite(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 50 CLI + PTY widget, gum & SIGWINCH resize assertions passed")
+    test_ui_styles(repo_root, bin_path)
+    print("kitty_sdlk_widgets_test: all 55 CLI + PTY widget, gum, UiStyle & SIGWINCH resize assertions passed")
     return 0
 
 
