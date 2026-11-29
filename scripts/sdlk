@@ -2044,12 +2044,19 @@ EOF
 # sdlk ask — expose ImGui card as a reusable CLI widget
 # ---------------------------------------------------------------------------
 cmd_ask() {
-  if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  if [ $# -eq 0 ] && [ -t 0 ]; then
+    set -- --help
+  fi
+  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk ask [--multi|-m] [--out FILE] [--subtitle TEXT] [--preview] [--theme NAME] "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
+Usage: sdlk ask [--multi|-m] [--print|-p] [--stdin] [--out FILE] [--subtitle TEXT]
+                [--preview] [--theme NAME] "Question?" [--tab "Name"] "Opt[|Sub[|img.png]]" ...
+       printf 'Alpha\nBeta\nGamma\n' | sdlk ask --print "Pick one"
 
 Render a Retina pixel-GUI picker card (optionally tabbed, fuzzy-searchable, with live image previews) inside your terminal.
   Rich options:    "Label|Subtitle" or "Label|Subtitle|/path/to/preview.png"
+  --print, -p      Print chosen option label(s) to stdout (great inside VAL="$(...)")
+  --stdin          Read options one per line from stdin (auto-enabled when piped with <2 opts)
   With --out FILE: writes selected 0-based indices (one per line) to FILE; exit 0 (OK) or 255 (cancel).
   Without --out:   single-select exit 0..n-1 (max 16); --multi exit bitmask 0..127 (max 7); cancel 255.
 EOF
@@ -2059,7 +2066,84 @@ EOF
     err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
     return 2
   fi
-  run_imgui_ask "$@"
+
+  local print_out=0 read_stdin=0 has_out=0
+  local pass_args=() opt_list=()
+  local skip_next=0 have_q=0 a
+  for a in "$@"; do
+    if [ "$skip_next" -eq 1 ]; then
+      pass_args+=("$a")
+      skip_next=0
+      continue
+    fi
+    case "$a" in
+      --print|-p) print_out=1 ;;
+      --stdin)    read_stdin=1 ;;
+      --out|-o)
+        has_out=1
+        pass_args+=("$a")
+        skip_next=1
+        ;;
+      --font-size|--theme|--subtitle|--tab)
+        pass_args+=("$a")
+        skip_next=1
+        ;;
+      -*)
+        pass_args+=("$a")
+        ;;
+      *)
+        pass_args+=("$a")
+        if [ "$have_q" -eq 0 ]; then
+          have_q=1
+        else
+          opt_list+=("$a")
+        fi
+        ;;
+    esac
+  done
+
+  if [ "$read_stdin" -eq 0 ] && [ ! -t 0 ] && [ "${#opt_list[@]}" -lt 2 ]; then
+    read_stdin=1
+  fi
+  if [ "$read_stdin" -eq 1 ]; then
+    if [ "$have_q" -eq 0 ]; then
+      pass_args+=("Choose an option")
+      have_q=1
+    fi
+    local line count=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      pass_args+=("$line")
+      opt_list+=("$line")
+      count=$((count + 1))
+      [ "$count" -ge 512 ] && break
+    done
+    if [ "${#opt_list[@]}" -lt 2 ]; then
+      err "sdlk ask requires at least 2 options (got ${#opt_list[@]} from stdin)"
+      return 2
+    fi
+  fi
+
+  if [ "$print_out" -eq 1 ] && [ "$has_out" -eq 0 ]; then
+    local out_file
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-ask)"
+    local rc=0
+    run_imgui_ask --out "$out_file" ${pass_args[@]+"${pass_args[@]}"} || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      local idx raw_opt
+      while IFS= read -r idx; do
+        [ -n "$idx" ] || continue
+        if [ "$idx" -ge 0 ] && [ "$idx" -lt "${#opt_list[@]}" ]; then
+          raw_opt="${opt_list[$idx]}"
+          printf '%s\n' "${raw_opt%%|*}"
+        fi
+      done < "$out_file"
+    fi
+    rm -f "$out_file"
+    return "$rc"
+  fi
+
+  run_imgui_ask ${pass_args[@]+"${pass_args[@]}"}
 }
 
 # ---------------------------------------------------------------------------
