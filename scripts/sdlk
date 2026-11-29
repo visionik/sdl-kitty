@@ -217,7 +217,7 @@ probe_kitty_graphics() {
     return $((1 - KITTY_GFX_OK))
   fi
   KITTY_GFX_PROBED=1
-  if ! is_interactive_tty; then
+  if ! has_controlling_tty; then
     KITTY_GFX_OK=0
     return 1
   fi
@@ -234,7 +234,7 @@ probe_kitty_graphics() {
 }
 
 probe_kitty_keyboard() {
-  if ! is_interactive_tty; then
+  if ! has_controlling_tty; then
     return 1
   fi
   local resp
