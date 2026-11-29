@@ -3203,9 +3203,11 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             const float bw = img_box1.x - img_box0.x;
             const float bh = img_box1.y - img_box0.y;
 
-            /* Subtle recessed stage for artwork */
-            dl->AddRectFilled(img_box0, img_box1,
-                              u32(theme.is_light ? theme.surface : rgb_hex(0x0B0E18)), 10.0f);
+            /* Subtle recessed stage harmonized to active theme's hue */
+            const ImVec4 stage_bg = theme.is_light
+                                        ? theme.surface
+                                        : lerp_col(theme.well_bg, rgb_hex(0x000000), 0.38f);
+            dl->AddRectFilled(img_box0, img_box1, u32(stage_bg), 10.0f);
 
             if (ptex && ptex->tex && bw > 20.0f && bh > 20.0f) {
                 const float inset = 10.0f;
@@ -3370,9 +3372,11 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         if (use_tabs) {
             legend_item("Tab", "Tabs");
         }
-        legend_item("/", "Filter");
+        if (!search_open) {
+            legend_item("/", "Filter");
+        }
         legend_item("Enter", "Confirm");
-        legend_item("Esc", search_open ? "Clear" : "Cancel");
+        legend_item("Esc", (search_open && (!cfg.start_filter || !search_query.empty())) ? "Clear" : "Cancel");
         legend_item("^T", "Theme");
 
         const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
