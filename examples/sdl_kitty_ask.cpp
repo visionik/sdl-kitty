@@ -316,6 +316,71 @@ static AskTheme resolve_theme(const std::string &name)
     return t;
 }
 
+static const int kNumThemes = 5;
+static const char *const kThemeNames[kNumThemes] = {
+    "tokyo", "catppuccin", "nord", "amber", "light"
+};
+static const char *const kThemeLabels[kNumThemes] = {
+    "Tokyo Night", "Catppuccin Mocha", "Nord", "Amber", "Light"
+};
+
+static int theme_index_for_name(const std::string &name)
+{
+    for (int i = 0; i < kNumThemes; ++i) {
+        if (name == kThemeNames[i]) return i;
+    }
+    return 0;
+}
+
+/* Floating glass pill toast shown briefly when cycling themes with Ctrl+T. */
+static bool draw_theme_toast(ImDrawList *dl, ImFont *font, float font_size,
+                             const ImVec2 &cmin, const ImVec2 &cmax,
+                             const AskTheme &theme, int theme_idx,
+                             Uint64 toast_ms, Uint64 now_ms)
+{
+    if (toast_ms == 0 || now_ms < toast_ms) return false;
+    const Uint64 age = now_ms - toast_ms;
+    const Uint64 total_ms = 1350;
+    if (age >= total_ms) return false;
+    float alpha = 1.0f;
+    if (age < 120) {
+        alpha = (float)age / 120.0f;
+    } else if (age > 950) {
+        alpha = 1.0f - (float)(age - 950) / (float)(total_ms - 950);
+    }
+    alpha = clampf(alpha, 0.0f, 1.0f);
+
+    char label[64];
+    std::snprintf(label, sizeof(label), "Theme  %s", kThemeLabels[theme_idx % kNumThemes]);
+    const float sz = font_size * 0.72f;
+    const ImVec2 tsz = font->CalcTextSizeA(sz, FLT_MAX, 0.0f, label);
+    const float swatch_w = sz * 1.45f;
+    const float pad_x = sz * 0.85f;
+    const float pw = pad_x * 2.0f + swatch_w + tsz.x;
+    const float ph = sz * 1.78f;
+    const float cx = (cmin.x + cmax.x) * 0.5f;
+    const float slide = (1.0f - alpha) * -6.0f;
+    const ImVec2 p0(cx - pw * 0.5f, cmin.y + 12.0f + slide);
+    const ImVec2 p1(p0.x + pw, p0.y + ph);
+
+    dl->AddRectFilled(ImVec2(p0.x, p0.y + 3.0f), ImVec2(p1.x, p1.y + 5.0f),
+                      IM_COL32(0, 0, 0, (int)(alpha * 68.0f)), ph * 0.5f);
+    dl->AddRectFilled(p0, p1, u32(with_alpha(theme.surface_active, 0.94f * alpha)), ph * 0.5f);
+    dl->AddRect(p0, p1, u32(with_alpha(theme.accent, 0.72f * alpha)), ph * 0.5f, 0, 1.25f);
+
+    /* Dual theme color swatch dots */
+    const float cy = (p0.y + p1.y) * 0.5f;
+    const float dr = sz * 0.28f;
+    dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr, cy), dr,
+                        u32(with_alpha(theme.accent, alpha)), 20);
+    dl->AddCircleFilled(ImVec2(p0.x + pad_x + dr * 2.75f, cy), dr,
+                        u32(with_alpha(theme.accent2, alpha)), 20);
+
+    dl->AddText(font, sz, ImVec2(p0.x + pad_x + swatch_w, p0.y + (ph - tsz.y) * 0.5f),
+                u32(with_alpha(theme.text, alpha)), label);
+    return true;
+}
+
 static void apply_base_style(ImGuiStyle &style, const AskTheme &t)
 {
     ImVec4 *c = style.Colors;
@@ -1371,10 +1436,13 @@ static int exit_code_for_selection(const AskConfig &cfg, const std::vector<bool>
  * Progress card mode
  * ------------------------------------------------------------------------- */
 
-static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
+static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                              SDL_Window *window, SDL_Renderer *renderer,
                              ImFont *font, float font_size)
 {
+    AskTheme theme = initial_theme;
+    int theme_idx = theme_index_for_name(cfg.theme);
+    Uint64 theme_toast_ms = 0;
     int feed_fd = open(cfg.feed_path.c_str(), O_RDONLY | O_NONBLOCK);
     if (feed_fd < 0) {
         std::fprintf(stderr, "failed to open --feed %s: %s\n",
@@ -1549,7 +1617,12 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
                 cancelled = !finished;
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN) {
-                if (ev.key.key == SDLK_ESCAPE) {
+                if (ev.key.key == SDLK_T && (ev.key.mod & SDL_KMOD_CTRL)) {
+                    theme_idx = (theme_idx + 1) % kNumThemes;
+                    theme = resolve_theme(kThemeNames[theme_idx]);
+                    apply_base_style(ImGui::GetStyle(), theme);
+                    theme_toast_ms = SDL_GetTicks();
+                } else if (ev.key.key == SDLK_ESCAPE) {
                     cancelled = !finished;
                     running = false;
                 } else if (finished &&
@@ -1924,6 +1997,9 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
             }
         }
 
+        const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
+                                                    theme, theme_idx, theme_toast_ms, now_ms);
+
         ImGui::End();
 
         ImGui::Render();
@@ -1938,7 +2014,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
                                  (std::fabs(sub_pct - display_sub_pct) >= 0.001f);
         const bool log_fading = !logs.empty() && (SDL_GetTicks() - logs.back().added_ms) < 220;
         const bool prog_animating = !finished || (cfg.auto_close_ms > 0 && !had_error) ||
-                                    bars_moving || log_fading || (settle_frames > 0);
+                                    bars_moving || log_fading || toast_visible || (settle_frames > 0);
         if (prog_animating) {
             const Uint64 elapsed = SDL_GetTicks() - frame_start_ms;
             if (elapsed < 16) {
@@ -1972,10 +2048,13 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &theme,
  * Interactive Raycast-style Picker mode (`sdlk ask`)
  * ------------------------------------------------------------------------- */
 
-static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
+static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                         SDL_Window *window, SDL_Renderer *renderer,
                         ImFont *font, float font_size)
 {
+    AskTheme theme = initial_theme;
+    int theme_idx = theme_index_for_name(cfg.theme);
+    Uint64 theme_toast_ms = 0;
     const int nopt = (int)cfg.options.size();
     const int ntabs = (int)cfg.tabs.size();
     const bool use_tabs = (ntabs > 1);
@@ -2144,7 +2223,12 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                 const SDL_Keycode key = event.key.key;
                 const SDL_Keymod mod = event.key.mod;
 
-                if (key == SDLK_ESCAPE) {
+                if (key == SDLK_T && (mod & SDL_KMOD_CTRL)) {
+                    theme_idx = (theme_idx + 1) % kNumThemes;
+                    theme = resolve_theme(kThemeNames[theme_idx]);
+                    apply_base_style(ImGui::GetStyle(), theme);
+                    theme_toast_ms = SDL_GetTicks();
+                } else if (key == SDLK_ESCAPE) {
                     if (search_open) {
                         search_open = false;
                         search_query.clear();
@@ -2282,7 +2366,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         const float title_sz = font_size * 1.18f;
         const float badge_sz = font_size * 0.66f;
 
-        /* Right-aligned mode pill (or selected count in multi mode) */
+        /* Right-aligned mode pill (selected count in multi mode, or pos/total for long lists) */
         char mode_buf[40];
         if (cfg.multi) {
             if (nsel > 0) {
@@ -2290,6 +2374,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
             } else {
                 std::snprintf(mode_buf, sizeof(mode_buf), "Multi-select");
             }
+        } else if (vis.size() > 6 && focus_vis_pos >= 0) {
+            std::snprintf(mode_buf, sizeof(mode_buf), "%d / %zu", focus_vis_pos + 1, vis.size());
         } else {
             std::snprintf(mode_buf, sizeof(mode_buf), "%zu items", cfg.tabs[(size_t)active_tab].indices.size());
         }
@@ -2543,8 +2629,9 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         dl->AddRect(list_p0, list_p1, u32(theme.border), 12.0f, 0, 1.0f);
 
         ImGui::SetCursorScreenPos(ImVec2(list_p0.x + 8.0f, list_p0.y + 8.0f));
-        ImGui::BeginChild("##ask_options", ImVec2(list_w - 16.0f, body_h - 16.0f),
-                          0, ImGuiWindowFlags_NoBackground);
+        const float list_view_h = body_h - 16.0f;
+        ImGui::BeginChild("##ask_options", ImVec2(list_w - 20.0f, list_view_h),
+                          0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
         ImDrawList *ldl = ImGui::GetWindowDrawList();
         const float inner_w = ImGui::GetContentRegionAvail().x;
         const float lbl_sz = font_size * 0.94f;
@@ -2739,7 +2826,43 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                 }
             }
         }
+        const float list_scroll_y = ImGui::GetScrollY();
+        const float list_scroll_max = ImGui::GetScrollMaxY();
         ImGui::EndChild();
+
+        /* Sleek rounded glass scrollbar + top/bottom edge fade vignettes when scrollable */
+        if (list_scroll_max > 1.0f) {
+            const float sb_w = 4.0f;
+            const float sb_x0 = list_p1.x - 8.0f;
+            const float sb_y0 = list_p0.y + 12.0f;
+            const float sb_y1 = list_p1.y - 12.0f;
+            const float track_h = std::max(24.0f, sb_y1 - sb_y0);
+            const float ratio = clampf(list_view_h / (list_view_h + list_scroll_max), 0.08f, 1.0f);
+            const float thumb_h = clampf(track_h * ratio, 22.0f, track_h);
+            const float frac = clampf(list_scroll_y / list_scroll_max, 0.0f, 1.0f);
+            const float ty0 = sb_y0 + (track_h - thumb_h) * frac;
+
+            dl->AddRectFilled(ImVec2(sb_x0, sb_y0), ImVec2(sb_x0 + sb_w, sb_y1),
+                              u32(with_alpha(theme.border, 0.35f)), sb_w * 0.5f);
+            dl->AddRectFilled(ImVec2(sb_x0, ty0), ImVec2(sb_x0 + sb_w, ty0 + thumb_h),
+                              u32(with_alpha(theme.accent, 0.78f)), sb_w * 0.5f);
+
+            const float fade_h = 16.0f;
+            if (list_scroll_y > 1.0f) {
+                dl->AddRectFilledMultiColor(
+                    ImVec2(list_p0.x + 2.0f, list_p0.y + 2.0f),
+                    ImVec2(list_p1.x - 12.0f, list_p0.y + 2.0f + fade_h),
+                    u32(with_alpha(theme.well_bg, 0.85f)), u32(with_alpha(theme.well_bg, 0.85f)),
+                    u32(with_alpha(theme.well_bg, 0.0f)),  u32(with_alpha(theme.well_bg, 0.0f)));
+            }
+            if (list_scroll_y < list_scroll_max - 1.0f) {
+                dl->AddRectFilledMultiColor(
+                    ImVec2(list_p0.x + 2.0f, list_p1.y - 2.0f - fade_h),
+                    ImVec2(list_p1.x - 12.0f, list_p1.y - 2.0f),
+                    u32(with_alpha(theme.well_bg, 0.0f)),  u32(with_alpha(theme.well_bg, 0.0f)),
+                    u32(with_alpha(theme.well_bg, 0.85f)), u32(with_alpha(theme.well_bg, 0.85f)));
+            }
+        }
 
         /* --- Live Retina Image Preview Pane (Tier 3!) --- */
         if (show_preview) {
@@ -2769,15 +2892,39 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
                               u32(theme.is_light ? theme.surface : rgb_hex(0x0B0E18)), 10.0f);
 
             if (ptex && ptex->tex && bw > 20.0f && bh > 20.0f) {
-                const float scale = std::min(bw / (float)ptex->w, bh / (float)ptex->h);
+                const float inset = 10.0f;
+                const float avail_w = std::max(16.0f, bw - inset * 2.0f);
+                const float avail_h = std::max(16.0f, bh - inset * 2.0f);
+                const float scale = std::min(avail_w / (float)ptex->w, avail_h / (float)ptex->h);
                 const float dw = (float)ptex->w * scale;
                 const float dh = (float)ptex->h * scale;
                 const ImVec2 ip0(img_box0.x + (bw - dw) * 0.5f, img_box0.y + (bh - dh) * 0.5f);
                 const ImVec2 ip1(ip0.x + dw, ip0.y + dh);
+                /* Soft floating drop shadow behind arcade artwork */
+                dl->AddRectFilled(ImVec2(ip0.x - 3.0f, ip0.y + 4.0f),
+                                  ImVec2(ip1.x + 3.0f, ip1.y + 9.0f),
+                                  IM_COL32(0, 0, 0, (int)(fade * (theme.is_light ? 42.0f : 115.0f))), 10.0f);
                 const ImU32 tint = IM_COL32(255, 255, 255, (int)(fade * 255.0f));
                 dl->AddImageRounded(ImTextureRef((ImTextureID)(intptr_t)ptex->tex),
                                     ip0, ip1, ImVec2(0, 0), ImVec2(1, 1), tint, 8.0f);
-                dl->AddRect(ip0, ip1, u32(with_alpha(theme.accent, 0.30f * fade)), 8.0f, 0, 1.0f);
+                dl->AddRect(ip0, ip1, u32(with_alpha(theme.accent, 0.42f * fade)), 8.0f, 0, 1.25f);
+                /* Specular top rim highlight */
+                dl->AddLine(ImVec2(ip0.x + 8.0f, ip0.y + 1.0f), ImVec2(ip1.x - 8.0f, ip0.y + 1.0f),
+                            IM_COL32(255, 255, 255, (int)(fade * 52.0f)), 1.0f);
+                /* Compact frosted resolution pill in bottom-right corner of stage */
+                char res_buf[24];
+                std::snprintf(res_buf, sizeof(res_buf), "%dx%d", ptex->w, ptex->h);
+                const float rsz = font_size * 0.56f;
+                const ImVec2 rts = font->CalcTextSizeA(rsz, FLT_MAX, 0.0f, res_buf);
+                const float rpw = rts.x + rsz * 1.15f;
+                const float rph = rsz * 1.48f;
+                const ImVec2 rp0(img_box1.x - rpw - 8.0f, img_box1.y - rph - 8.0f);
+                const ImVec2 rp1(rp0.x + rpw, rp0.y + rph);
+                dl->AddRectFilled(rp0, rp1, u32(with_alpha(theme.card_bg, 0.84f * fade)), rph * 0.5f);
+                dl->AddRect(rp0, rp1, u32(with_alpha(theme.border, 0.72f * fade)), rph * 0.5f, 0, 1.0f);
+                dl->AddText(font, rsz,
+                            ImVec2(rp0.x + (rpw - rts.x) * 0.5f, rp0.y + (rph - rts.y) * 0.5f),
+                            u32(with_alpha(theme.text_muted, 0.92f * fade)), res_buf);
             } else if (bw > 20.0f && bh > 20.0f) {
                 /* Minimalist vector fallback card when this item has no preview PNG */
                 const ImVec2 ic((img_box0.x + img_box1.x) * 0.5f,
@@ -2910,6 +3057,10 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         legend_item("/", "Filter");
         legend_item("Enter", "Confirm");
         legend_item("Esc", search_open ? "Clear" : "Cancel");
+        legend_item("^T", "Theme");
+
+        const bool toast_visible = draw_theme_toast(dl, font, font_size, cmin, cmax,
+                                                    theme, theme_idx, theme_toast_ms, now_ms);
 
         ImGui::End();
 
@@ -2922,7 +3073,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &theme,
         if (done) break;
         if (settle_frames > 0) --settle_frames;
         const bool preview_fading = (SDL_GetTicks() - preview_changed_ms) < 200;
-        const bool ask_animating = any_animating || preview_fading || search_open ||
+        const bool ask_animating = any_animating || preview_fading || toast_visible || search_open ||
                                    ensure_focus_visible || (settle_frames > 0);
         if (ask_animating) {
             const Uint64 elapsed = SDL_GetTicks() - frame_start_ms;
