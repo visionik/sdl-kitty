@@ -541,6 +541,156 @@ run_imgui_ask() {
   return "$rc"
 }
 
+# Full-size Retina panel runner (for --file-browser, --table, --write, --pager)
+run_imgui_panel() {
+  local bin="${DEMOS_DIR}/sdl_kitty_ask"
+  [ -x "$bin" ] || return 200
+  local mode_hint="$1"
+  shift
+
+  local cols=100 rows=30 sz=""
+  sz="$(stty size </dev/tty 2>/dev/null || true)"
+  if [ -n "$sz" ]; then
+    rows="${sz%% *}"
+    cols="${sz##* }"
+  fi
+
+  local vp_col="${SDL_KITTY_VIEWPORT_COL:-3}"
+  local vp_row="${SDL_KITTY_VIEWPORT_ROW:-3}"
+  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
+  local vp_h="${SDL_KITTY_VIEWPORT_H:-$((rows - 4))}"
+  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt 116 ] && vp_w=116
+  [ -z "${SDL_KITTY_VIEWPORT_H:-}" ] && [ "$vp_h" -gt 32 ] && vp_h=32
+  [ "$vp_w" -lt 48 ] && vp_w=48
+  [ "$vp_h" -lt 16 ] && vp_h=16
+  if [ "$((vp_col + vp_w - 1))" -gt "$cols" ] && [ "$cols" -gt "$vp_col" ]; then
+    vp_w=$((cols - vp_col + 1))
+  fi
+  if [ "$((vp_row + vp_h - 1))" -gt "$rows" ] && [ "$rows" -gt "$((vp_row + 2))" ]; then
+    vp_h=$((rows - vp_row - 1))
+  fi
+
+  local fb_w=$((vp_w * 16))
+  local fb_h=$((vp_h * 32))
+  if [ "$fb_w" -gt 1600 ]; then
+    fb_h=$((fb_h * 1600 / fb_w))
+    fb_w=1600
+  fi
+  if [ "$fb_h" -gt 960 ]; then
+    fb_w=$((fb_w * 960 / fb_h))
+    fb_h=960
+  fi
+  [ "$fb_w" -lt 768 ] && fb_w=768
+  [ "$fb_h" -lt 480 ] && fb_h=480
+
+  local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
+  export_sdl_env
+  {
+    printf '\033[2J\033[H\033[?25l'
+    printf '\033[1;1H\033[1m sdlk \033[0m  %s  (Esc=cancel)' "$mode_hint"
+    printf '\033[H'
+  } >/dev/tty 2>/dev/null || true
+
+  : >"$err_log"
+  local rc=0
+  SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
+  SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
+  SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
+  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-${vp_col},${vp_row},${vp_w},${vp_h}}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
+    "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
+  printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  return "$rc"
+}
+
+# Inline scrollback Retina card (leaves image in terminal scrollback without clearing screen!)
+run_imgui_inline_card() {
+  local bin="${DEMOS_DIR}/sdl_kitty_ask"
+  [ -x "$bin" ] || return 200
+  local want_rows="$1"
+  shift
+
+  local cols=80 rows=24 sz=""
+  sz="$(stty size </dev/tty 2>/dev/null || true)"
+  if [ -n "$sz" ]; then
+    rows="${sz%% *}"
+    cols="${sz##* }"
+  fi
+
+  local vp_w="${SDL_KITTY_VIEWPORT_W:-$((cols - 4))}"
+  [ -z "${SDL_KITTY_VIEWPORT_W:-}" ] && [ "$vp_w" -gt 96 ] && vp_w=96
+  [ "$vp_w" -lt 44 ] && vp_w=44
+  local vp_h="$want_rows"
+  [ "$vp_h" -lt 6 ] && vp_h=6
+  [ "$vp_h" -gt $((rows - 2)) ] && vp_h=$((rows - 2))
+  [ "$vp_h" -lt 4 ] && vp_h=4
+
+  # Reserve vertical space in scrollback and query actual cursor row via DSR \033[6n
+  local i=0
+  while [ "$i" -lt "$vp_h" ]; do
+    printf '\n' >/dev/tty 2>/dev/null || true
+    i=$((i + 1))
+  done
+
+  local cur_row="$rows"
+  local old_stty="" dsr=""
+  old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
+  if [ -n "$old_stty" ]; then
+    stty -echo -icanon min 0 time 1 </dev/tty 2>/dev/null || true
+    printf '\033[6n' >/dev/tty 2>/dev/null || true
+    IFS='R' read -r dsr </dev/tty 2>/dev/null || true
+    stty "$old_stty" </dev/tty 2>/dev/null || true
+    case "$dsr" in
+      *"["*";"*)
+        local rpart="${dsr##*[}"
+        rpart="${rpart%%;*}"
+        case "$rpart" in
+          *[!0-9]*|"") ;;
+          *) cur_row="$rpart" ;;
+        esac
+        ;;
+    esac
+  fi
+
+  local start_row=$((cur_row - vp_h))
+  [ "$start_row" -lt 1 ] && start_row=1
+  if [ "$((start_row + vp_h - 1))" -gt "$rows" ]; then
+    start_row=$((rows - vp_h + 1))
+    [ "$start_row" -lt 1 ] && start_row=1
+  fi
+
+  local fb_w=$((vp_w * 16))
+  local fb_h=$((vp_h * 32))
+  if [ "$fb_w" -gt 1440 ]; then
+    fb_h=$((fb_h * 1440 / fb_w))
+    fb_w=1440
+  fi
+  if [ "$fb_h" -gt 760 ]; then
+    fb_w=$((fb_w * 760 / fb_h))
+    fb_h=760
+  fi
+  [ "$fb_w" -lt 640 ] && fb_w=640
+  [ "$fb_h" -lt 220 ] && fb_h=220
+
+  local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
+  export_sdl_env
+  : >"$err_log"
+  local rc=0
+  SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
+  SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
+  SDL_KITTY_ALTSCREEN="0" \
+  SDL_KITTY_PLACE_CELLS="1" \
+  SDL_KITTY_VIEWPORT="2,${start_row},${vp_w},${vp_h}" \
+  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-${fb_w}x${fb_h}}" \
+  SDL_KITTY_LEAVE_IMAGES="1" \
+    "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
+  local end_row=$((start_row + vp_h))
+  printf '\033[%d;1H\033[?25h' "$end_row" >/dev/tty 2>/dev/null || true
+  return "$rc"
+}
+
 run_imgui_progress() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
@@ -2947,24 +3097,678 @@ EOF
 # ---------------------------------------------------------------------------
 # sdlk gum — Zero-fork drop-in Retina upgrade for Charm's `gum`
 #   alias gum='sdlk gum'
-# Automatically falls back to real `gum` (or built-in TTY) on non-Kitty hosts
-# or for subcommands not rendered natively (style, table, format, pager...).
+# ---------------------------------------------------------------------------
+# sdlk file / table / write / pager / format / style / join / log
+# Full standalone Retina widget & Charm gum-compatible suite
+# ---------------------------------------------------------------------------
+
+cmd_file() {
+  local start_path="." show_all=0 want_file=1 want_dir=0 theme="" subtitle=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk file [--all|-a] [--file] [--directory] [--theme NAME] [PATH]
+
+Open a Finder/Raycast-style Retina file browser with live PNG/BMP artwork & code previews.
+Prints the selected absolute path to stdout (exit 0 on pick, 255 on Esc).
+EOF
+        return 0
+        ;;
+      -a|--all)          show_all=1; shift ;;
+      --file)            want_file=1; shift ;;
+      --no-file)         want_file=0; shift ;;
+      --directory)       want_dir=1; shift ;;
+      --no-directory)    want_dir=0; shift ;;
+      --theme)           theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)         theme="${1#--theme=}"; shift ;;
+      --subtitle)        subtitle="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --subtitle=*)      subtitle="${1#--subtitle=}"; shift ;;
+      --height|--cursor|--padding|--timeout) shift; [ $# -gt 0 ] && shift ;;
+      --height=*|--cursor=*|--padding=*|--timeout=*|--*.foreground*|--*.background*|--show-help|--no-show-help) shift ;;
+      -*)                shift ;;
+      *)                 start_path="$1"; shift ;;
+    esac
+  done
+
+  if can_use_gui_widget; then
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-file)"
+    local fargs=(--file-browser --input-file "$start_path" --out "$out_file")
+    [ "$show_all" -eq 1 ] && fargs+=(--all)
+    if [ "$want_dir" -eq 1 ] && [ "$want_file" -eq 0 ]; then
+      fargs+=(--directory-only)
+    elif [ "$want_dir" -eq 1 ]; then
+      fargs+=(--directory)
+    else
+      fargs+=(--file-only)
+    fi
+    [ -n "$theme" ] && fargs+=(--theme "$theme")
+    [ -n "$subtitle" ] && fargs+=(--subtitle "$subtitle")
+    run_imgui_panel "file" "${fargs[@]}" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      cat "$out_file"
+    fi
+    rm -f "$out_file"
+    return "$rc"
+  fi
+
+  # Plain-TTY fallback
+  local entries=() f
+  for f in "${start_path}"/*; do
+    [ -e "$f" ] || continue
+    entries+=("$f")
+  done
+  if [ "${#entries[@]}" -eq 0 ]; then return 1; fi
+  local i=1
+  for f in "${entries[@]}"; do
+    printf '  %2d) %s\n' "$i" "$f" >/dev/tty
+    i=$((i + 1))
+  done
+  printf 'File [1-%d]: ' "${#entries[@]}" >/dev/tty
+  local ans=""
+  IFS= read -r ans </dev/tty || return 255
+  case "$ans" in
+    ''|*[!0-9]*) return 255 ;;
+    *)
+      local idx=$((ans - 1))
+      if [ "$idx" -ge 0 ] && [ "$idx" -lt "${#entries[@]}" ]; then
+        printf '%s\n' "${entries[$idx]}"
+        return 0
+      fi
+      return 255
+      ;;
+  esac
+}
+
+cmd_table() {
+  local in_file="" sep="," title="Table" theme="" static_print=0 ret_col=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--return-column N] [--theme NAME] ["Title"]
+
+Render an interactive Retina CSV/TSV table (clickable column sorting, '/' filter, smooth scroll)
+and print the selected row (or 1-based column with --return-column) to stdout.
+With --print: renders a static Retina table card straight into terminal scrollback.
+EOF
+        return 0
+        ;;
+      -s|--separator)      sep="${2:-,}"; shift; [ $# -gt 0 ] && shift ;;
+      --separator=*)       sep="${1#--separator=}"; shift ;;
+      -f|--file)           in_file="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --file=*)            in_file="${1#--file=}"; shift ;;
+      -p|--print)          static_print=1; shift ;;
+      --return-column)     ret_col="${2:-0}"; shift; [ $# -gt 0 ] && shift ;;
+      --return-column=*)   ret_col="${1#--return-column=}"; shift ;;
+      --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)           theme="${1#--theme=}"; shift ;;
+      --header|--title)    title="${2:-Table}"; shift; [ $# -gt 0 ] && shift ;;
+      --header=*|--title=*) title="${1#*=}"; shift ;;
+      -c|--columns|-w|--widths|--height|-b|--border|--timeout) shift; [ $# -gt 0 ] && shift ;;
+      --columns=*|--widths=*|--height=*|--border=*|--timeout=*|--*.foreground*|--*.background*|--lazy-quotes|--hide-count|--show-help|--no-show-help) shift ;;
+      -*)                  shift ;;
+      *)                   title="$1"; shift ;;
+    esac
+  done
+
+  local tmp_in=""
+  if [ -z "$in_file" ]; then
+    tmp_in="$(mktemp 2>/dev/null || mktemp -t sdlk-tbl-in)"
+    cat >"$tmp_in"
+    in_file="$tmp_in"
+  fi
+  if [ ! -s "$in_file" ]; then
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return 1
+  fi
+
+  if can_use_gui_widget; then
+    local targs=(--table --input-file "$in_file" --separator "$sep")
+    [ -n "$theme" ] && targs+=(--theme "$theme")
+    if [ "$static_print" -eq 1 ]; then
+      if [ -t 1 ]; then
+        local nlines=0
+        nlines="$(wc -l <"$in_file" 2>/dev/null | tr -d ' ' || echo 8)"
+        local want_r=$((nlines + 6))
+        [ "$want_r" -gt 24 ] && want_r=24
+        [ "$want_r" -lt 8 ] && want_r=8
+        run_imgui_inline_card "$want_r" "${targs[@]}" --static "$title"
+      else
+        column -t -s "$sep" "$in_file" 2>/dev/null || cat "$in_file"
+      fi
+      [ -n "$tmp_in" ] && rm -f "$tmp_in"
+      return 0
+    fi
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-tbl-out)"
+    run_imgui_panel "table" "${targs[@]}" --out "$out_file" "$title" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      if [ "$ret_col" -gt 0 ]; then
+        awk -F"$sep" -v c="$ret_col" '{print $c}' "$out_file"
+      else
+        cat "$out_file"
+      fi
+    fi
+    rm -f "$out_file"
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  # Plain-TTY fallback
+  if [ "$static_print" -eq 1 ]; then
+    column -t -s "$sep" "$in_file" 2>/dev/null || cat "$in_file"
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return 0
+  fi
+  local rows=() line first=1
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    if [ "$first" -eq 1 ]; then
+      printf '%s%s%s\n' "$C_BOLD" "$line" "$C_RESET" >/dev/tty
+      first=0
+    else
+      rows+=("$line")
+      printf '  %2d) %s\n' "${#rows[@]}" "$line" >/dev/tty
+    fi
+  done <"$in_file"
+  [ -n "$tmp_in" ] && rm -f "$tmp_in"
+  printf 'Row [1-%d]: ' "${#rows[@]}" >/dev/tty
+  local ans=""
+  IFS= read -r ans </dev/tty || return 255
+  case "$ans" in
+    ''|*[!0-9]*) return 255 ;;
+    *)
+      local idx=$((ans - 1))
+      if [ "$idx" -ge 0 ] && [ "$idx" -lt "${#rows[@]}" ]; then
+        printf '%s\n' "${rows[$idx]}"
+        return 0
+      fi
+      return 255
+      ;;
+  esac
+}
+
+cmd_write() {
+  local header="Write" subtitle="" placeholder="" value="" theme="" char_limit=0 show_ln=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk write [--header TEXT] [--placeholder TEXT] [--value TEXT] [--char-limit N] [--show-line-numbers] [--theme NAME]
+
+Open a Retina multi-line glass editor (Ctrl+D or Submit button confirms; Esc cancels)
+and print the entered text to stdout.
+EOF
+        return 0
+        ;;
+      --header)          header="${2:-Write}"; shift; [ $# -gt 0 ] && shift ;;
+      --header=*)        header="${1#--header=}"; shift ;;
+      --subtitle)        subtitle="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --subtitle=*)      subtitle="${1#--subtitle=}"; shift ;;
+      --placeholder)     placeholder="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --placeholder=*)   placeholder="${1#--placeholder=}"; shift ;;
+      --value)           value="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --value=*)         value="${1#--value=}"; shift ;;
+      --char-limit)      char_limit="${2:-0}"; shift; [ $# -gt 0 ] && shift ;;
+      --char-limit=*)    char_limit="${1#--char-limit=}"; shift ;;
+      --show-line-numbers) show_ln=1; shift ;;
+      --theme)           theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)         theme="${1#--theme=}"; shift ;;
+      --width|--height|--prompt|--cursor-mode|--max-lines|--timeout) shift; [ $# -gt 0 ] && shift ;;
+      --width=*|--height=*|--prompt=*|--cursor-mode=*|--max-lines=*|--timeout=*|--show-cursor-line|--no-show-help|--show-help|--*.foreground*|--*.background*) shift ;;
+      -*)                shift ;;
+      *)                 header="$1"; shift ;;
+    esac
+  done
+
+  local tmp_in=""
+  if [ -z "$value" ] && [ ! -t 0 ]; then
+    tmp_in="$(mktemp 2>/dev/null || mktemp -t sdlk-write-in)"
+    cat >"$tmp_in"
+  fi
+
+  if can_use_gui_widget; then
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-write-out)"
+    local wargs=(--write --out "$out_file")
+    [ -n "$placeholder" ] && wargs+=(--placeholder "$placeholder")
+    [ -n "$value" ]       && wargs+=(--value "$value")
+    [ -n "$tmp_in" ]      && wargs+=(--input-file "$tmp_in")
+    [ "$char_limit" -gt 0 ] && wargs+=(--char-limit "$char_limit")
+    [ "$show_ln" -eq 1 ]  && wargs+=(--show-line-numbers)
+    [ -n "$subtitle" ]    && wargs+=(--subtitle "$subtitle")
+    [ -n "$theme" ]       && wargs+=(--theme "$theme")
+    run_imgui_panel "write" "${wargs[@]}" "$header" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      cat "$out_file"
+    fi
+    rm -f "$out_file"
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  # Plain-TTY fallback (Ctrl+D submits)
+  printf '%s (Ctrl+D to finish):\n' "$header" >/dev/tty
+  [ -n "$value" ] && printf '%s\n' "$value"
+  [ -n "$tmp_in" ] && { cat "$tmp_in"; rm -f "$tmp_in"; }
+  cat </dev/tty
+}
+
+cmd_pager() {
+  local in_file="" title="Viewer" theme="" show_ln=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: cmd | sdlk pager [--show-line-numbers] [--title TEXT] [--theme NAME]
+       sdlk pager [--show-line-numbers] FILE
+
+Open a smooth-scrolling Retina document/diff viewer with live '/' search & diff highlighting.
+EOF
+        return 0
+        ;;
+      --show-line-numbers) show_ln=1; shift ;;
+      --title|--header)    title="${2:-Viewer}"; shift; [ $# -gt 0 ] && shift ;;
+      --title=*|--header=*) title="${1#*=}"; shift ;;
+      --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)           theme="${1#--theme=}"; shift ;;
+      --soft-wrap|--no-soft-wrap|--show-help|--no-show-help|--*.foreground*|--*.background*) shift ;;
+      --timeout)           shift; [ $# -gt 0 ] && shift ;;
+      --timeout=*)         shift ;;
+      -*)                  shift ;;
+      *)                   if [ -f "$1" ]; then in_file="$1"; title="${1##*/}"; else title="$1"; fi; shift ;;
+    esac
+  done
+
+  local tmp_in=""
+  if [ -z "$in_file" ]; then
+    tmp_in="$(mktemp 2>/dev/null || mktemp -t sdlk-pager-in)"
+    if [ ! -t 0 ]; then
+      cat >"$tmp_in"
+    else
+      printf '%s\n' "$title" >"$tmp_in"
+    fi
+    in_file="$tmp_in"
+  fi
+
+  if can_use_gui_widget; then
+    local pargs=(--pager --input-file "$in_file")
+    [ "$show_ln" -eq 1 ] && pargs+=(--show-line-numbers)
+    [ -n "$theme" ] && pargs+=(--theme "$theme")
+    run_imgui_panel "pager" "${pargs[@]}" "$title"
+    local rc=$?
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  if command -v less >/dev/null 2>&1 && [ -t 1 ]; then
+    less -R "$in_file"
+  else
+    cat "$in_file"
+  fi
+  [ -n "$tmp_in" ] && rm -f "$tmp_in"
+}
+
+cmd_format() {
+  local fmt_type="markdown" lang="" theme="" force_ansi=0 force_retina=0
+  local text_args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--ansi|--retina]
+
+Render Markdown or code as an inline Retina glass card in terminal scrollback when writing
+directly to a Kitty TTY, or emit clean text/ANSI when piped.
+EOF
+        return 0
+        ;;
+      -t|--type)       fmt_type="${2:-markdown}"; shift; [ $# -gt 0 ] && shift ;;
+      --type=*)        fmt_type="${1#--type=}"; shift ;;
+      -l|--language)   lang="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --language=*)    lang="${1#--language=}"; shift ;;
+      --theme)         theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)       theme="${1#--theme=}"; shift ;;
+      --ansi)          force_ansi=1; shift ;;
+      --retina)        force_retina=1; shift ;;
+      --strip-ansi)    shift ;;
+      -*)              shift ;;
+      *)               text_args+=("$1"); shift ;;
+    esac
+  done
+
+  local tmp_in=""
+  tmp_in="$(mktemp 2>/dev/null || mktemp -t sdlk-fmt)"
+  if [ "${#text_args[@]}" -gt 0 ]; then
+    printf '%s\n' "${text_args[*]}" >"$tmp_in"
+  elif [ ! -t 0 ]; then
+    cat >"$tmp_in"
+  fi
+
+  if { [ "$force_retina" -eq 1 ] || { [ "$force_ansi" -eq 0 ] && [ -t 1 ]; }; } && can_use_gui_widget && [ "$fmt_type" = "markdown" -o "$fmt_type" = "code" ]; then
+    local nlines=0
+    nlines="$(wc -l <"$tmp_in" 2>/dev/null | tr -d ' ' || echo 6)"
+    local want_r=$((nlines + 5))
+    [ "$want_r" -gt 22 ] && want_r=22
+    [ "$want_r" -lt 7 ] && want_r=7
+    local rargs=(--render --kind "$fmt_type" --input-file "$tmp_in")
+    [ -n "$theme" ] && rargs+=(--theme "$theme")
+    [ -n "$lang" ] && rargs+=("$lang")
+    run_imgui_inline_card "$want_r" "${rargs[@]}"
+    local rc=$?
+    rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  # Clean ANSI/text output (piped or non-Kitty)
+  if [ "$fmt_type" = "markdown" ]; then
+    local ln
+    while IFS= read -r ln || [ -n "$ln" ]; do
+      case "$ln" in
+        "# "*)   printf '%s%s%s\n' "$C_BOLD$C_CYAN" "${ln#\# }" "$C_RESET" ;;
+        "## "*)  printf '%s%s%s\n' "$C_BOLD" "${ln#\#\# }" "$C_RESET" ;;
+        "> "*)   printf '  %s│ %s%s\n' "$C_DIM" "${ln#> }" "$C_RESET" ;;
+        "- "*)   printf '  • %s\n' "${ln#- }" ;;
+        *)       printf '%s\n' "$ln" ;;
+      esac
+    done <"$tmp_in"
+  else
+    cat "$tmp_in"
+  fi
+  rm -f "$tmp_in"
+}
+
+cmd_style() {
+  local border="rounded" theme="" force_ansi=0 force_retina=0
+  local lines=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk style [--border rounded|double|thick|normal|none] [--theme NAME] [--ansi|--retina] "Text" ...
+
+Render a Retina glass banner card in terminal scrollback when writing directly to a Kitty TTY,
+or emit a clean Unicode bordered box when captured/piped (so `sdlk join` composes seamlessly!).
+EOF
+        return 0
+        ;;
+      --border)        border="${2:-rounded}"; shift; [ $# -gt 0 ] && shift ;;
+      --border=*)      border="${1#--border=}"; shift ;;
+      --theme)         theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)       theme="${1#--theme=}"; shift ;;
+      --ansi)          force_ansi=1; shift ;;
+      --retina)        force_retina=1; shift ;;
+      --foreground|--background|--border-foreground|--border-background|--align|--height|--width|--margin|--padding) shift; [ $# -gt 0 ] && shift ;;
+      --foreground=*|--background=*|--border-foreground=*|--border-background=*|--align=*|--height=*|--width=*|--margin=*|--padding=*|--bold|--italic|--underline|--strikethrough|--faint|--blink|--reverse|--trim) shift ;;
+      -*)              shift ;;
+      *)
+        local _seg
+        while IFS= read -r _seg; do
+          lines+=("$_seg")
+        done <<EOF_STYLE_ARG
+$1
+EOF_STYLE_ARG
+        shift
+        ;;
+    esac
+  done
+  if [ "${#lines[@]}" -eq 0 ] && [ ! -t 0 ]; then
+    local ln
+    while IFS= read -r ln || [ -n "$ln" ]; do
+      lines+=("$ln")
+    done
+  fi
+  [ "${#lines[@]}" -eq 0 ] && return 0
+
+  if { [ "$force_retina" -eq 1 ] || { [ "$force_ansi" -eq 0 ] && [ -t 1 ]; }; } && can_use_gui_widget; then
+    local tmp_in=""
+    tmp_in="$(mktemp 2>/dev/null || mktemp -t sdlk-style)"
+    local l
+    for l in "${lines[@]}"; do printf '%s\n' "$l"; done >"$tmp_in"
+    local want_r=$((${#lines[@]} + 5))
+    [ "$want_r" -gt 18 ] && want_r=18
+    [ "$want_r" -lt 6 ] && want_r=6
+    local sargs=(--render --kind style --border "$border" --input-file "$tmp_in")
+    [ -n "$theme" ] && sargs+=(--theme "$theme")
+    run_imgui_inline_card "$want_r" "${sargs[@]}"
+    local rc=$?
+    rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  # Clean zero-dependency Unicode box (piped / captured for `gum join`!)
+  local tl="╭" tr="╮" bl="╰" br="╯" hz="─" vt="│"
+  case "$border" in
+    double) tl="╔"; tr="╗"; bl="╚"; br="╝"; hz="═"; vt="║" ;;
+    thick)  tl="┏"; tr="┓"; bl="┗"; br="┛"; hz="━"; vt="┃" ;;
+    normal) tl="┌"; tr="┐"; bl="└"; br="┘"; hz="─"; vt="│" ;;
+    none)
+      local l
+      for l in "${lines[@]}"; do printf '%s\n' "$l"; done
+      return 0
+      ;;
+  esac
+  local tmp_box=""
+  tmp_box="$(mktemp 2>/dev/null || mktemp -t sdlk-box)"
+  local l
+  for l in "${lines[@]}"; do printf '%s\n' "$l"; done >"$tmp_box"
+  LC_ALL=C awk -v tl="$tl" -v tr="$tr" -v bl="$bl" -v br="$br" -v hz="$hz" -v vt="$vt" '
+    function vislen(s,   t) {
+      t = s
+      gsub(/\033\[[0-9;]*[A-Za-z]/, "", t)
+      gsub(/[\200-\277]/, "", t)
+      return length(t)
+    }
+    {
+      a[NR] = $0
+      v[NR] = vislen($0)
+      if (v[NR] > mw) mw = v[NR]
+    }
+    END {
+      bar = ""
+      for (i = 0; i < mw + 2; i++) bar = bar hz
+      print tl bar tr
+      for (r = 1; r <= NR; r++) {
+        pad = ""
+        for (i = v[r]; i < mw; i++) pad = pad " "
+        print vt " " a[r] pad " " vt
+      }
+      print bl bar br
+    }
+  ' "$tmp_box"
+  rm -f "$tmp_box"
+}
+
+cmd_join() {
+  local horiz=1 theme="" retina=0
+  local blocks=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk join [--horizontal|--vertical] [--retina] [--theme NAME] "BLOCK1" "BLOCK2" ...
+
+Join multi-line text blocks horizontally or vertically (100% standalone `gum join` drop-in).
+EOF
+        return 0
+        ;;
+      --horizontal) horiz=1; shift ;;
+      --vertical)   horiz=0; shift ;;
+      --retina)     retina=1; shift ;;
+      --theme)      theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)    theme="${1#--theme=}"; shift ;;
+      --align)      shift; [ $# -gt 0 ] && shift ;;
+      --align=*)    shift ;;
+      -*)           shift ;;
+      *)            blocks+=("$1"); shift ;;
+    esac
+  done
+  [ "${#blocks[@]}" -eq 0 ] && return 0
+
+  local joined=""
+  if [ "$horiz" -eq 0 ]; then
+    local b
+    for b in "${blocks[@]}"; do
+      joined="${joined}${b}"$'\n'
+    done
+  else
+    # Pure UTF-8 & ANSI-aware awk horizontal stitcher
+    local tmpdir="" f_list=() idx=0 b
+    tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/sdlk-join.XXXXXX")"
+    for b in "${blocks[@]}"; do
+      b="${b%$'\n'}"
+      printf '%s\n' "$b" >"${tmpdir}/b_${idx}"
+      f_list+=("${tmpdir}/b_${idx}")
+      idx=$((idx + 1))
+    done
+    joined="$(LC_ALL=C awk '
+      function vislen(s,   t) {
+        t = s
+        gsub(/\033\[[0-9;]*[A-Za-z]/, "", t)
+        gsub(/[\200-\277]/, "", t)
+        return length(t)
+      }
+      FNR==1 { f++ }
+      {
+        lines[f, FNR] = $0
+        vl = vislen($0)
+        vlen[f, FNR] = vl
+        if (FNR > maxr) maxr = FNR
+        if (vl > w[f]) w[f] = vl
+      }
+      END {
+        for (r = 1; r <= maxr; r++) {
+          out = ""
+          for (i = 1; i <= f; i++) {
+            s = lines[i, r]
+            vl = vlen[i, r] + 0
+            out = out s
+            if (i < f) {
+              for (p = vl; p < w[i]; p++) out = out " "
+              out = out "  "
+            }
+          }
+          print out
+        }
+      }
+    ' "${f_list[@]}")"
+    rm -rf "$tmpdir"
+  fi
+
+  if [ "$retina" -eq 1 ] && can_use_gui_widget; then
+    printf '%s\n' "$joined" | cmd_style --retina ${theme:+--theme "$theme"} --border rounded
+  else
+    printf '%s\n' "$joined"
+  fi
+}
+
+cmd_log() {
+  local level="info" show_time="" structured=0 out_file=""
+  local pos=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk log [-l|--level debug|info|warn|error|fatal] [-t|--time kitchen|rfc822|ansic] [--structured] [-o FILE] "Message" [key val ...]
+
+Fast zero-dependency structured logger (standalone `gum log` drop-in).
+EOF
+        return 0
+        ;;
+      -l|--level)   level="${2:-info}"; shift; [ $# -gt 0 ] && shift ;;
+      --level=*)    level="${1#--level=}"; shift ;;
+      -t|--time)    show_time="${2:-kitchen}"; shift; [ $# -gt 0 ] && shift ;;
+      --time=*)     show_time="${1#--time=}"; shift ;;
+      -s|--structured) structured=1; shift ;;
+      -o|--file)    out_file="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --file=*)     out_file="${1#--file=}"; shift ;;
+      --prefix)     shift; [ $# -gt 0 ] && shift ;;
+      --prefix=*|--formatter=*|--*.foreground*|--*.background*) shift ;;
+      --formatter)  shift; [ $# -gt 0 ] && shift ;;
+      -*)           shift ;;
+      *)            pos+=("$1"); shift ;;
+    esac
+  done
+  [ "${#pos[@]}" -eq 0 ] && return 0
+
+  local msg="${pos[0]}"
+  local ts=""
+  if [ -n "$show_time" ]; then
+    case "$show_time" in
+      kitchen) ts="$(date '+%I:%M%p') " ;;
+      rfc822)  ts="$(date '+%d %b %y %H:%M %Z') " ;;
+      *)       ts="$(date '+%H:%M:%S') " ;;
+    esac
+  fi
+
+  local tag="INFO" col="$C_CYAN"
+  case "$level" in
+    debug|DEBUG) tag="DEBU"; col="$C_DIM" ;;
+    info|INFO)   tag="INFO"; col="$C_CYAN" ;;
+    warn|WARN)   tag="WARN"; col="$C_YELLOW" ;;
+    error|ERROR) tag="ERRO"; col="$C_RED" ;;
+    fatal|FATAL) tag="FATA"; col="$C_RED" ;;
+  esac
+
+  local kv="" i=1
+  if [ "$structured" -eq 1 ] && [ "${#pos[@]}" -gt 1 ]; then
+    while [ "$i" -lt "${#pos[@]}" ]; do
+      local k="${pos[$i]}" v="${pos[$((i + 1))]:-}"
+      kv="${kv} ${C_DIM}${k}=${C_RESET}${v}"
+      i=$((i + 2))
+    done
+  elif [ "${#pos[@]}" -gt 1 ]; then
+    while [ "$i" -lt "${#pos[@]}" ]; do
+      msg="${msg} ${pos[$i]}"
+      i=$((i + 1))
+    done
+  fi
+
+  local line="${C_DIM}${ts}${C_RESET}${col}${C_BOLD}${tag}${C_RESET} ${msg}${kv}"
+  if [ -n "$out_file" ]; then
+    printf '%s%s %s\n' "$ts" "$tag" "$msg" >>"$out_file"
+  else
+    printf '%s\n' "$line" >&2
+  fi
+  [ "$level" = "fatal" ] && return 1
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# sdlk gum — 100% standalone drop-in Retina upgrade for Charm's `gum`
+#   alias gum='sdlk gum'
+# Every gum subcommand runs natively with Retina pixel-GUI cards (or clean
+# ANSI/TTY fallback when piped or outside Kitty — zero brew gum required!).
 # ---------------------------------------------------------------------------
 cmd_gum() {
   if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
     cat <<'EOF'
-Usage: sdlk gum <choose|filter|confirm|input|spin|...> [args...]
+Usage: sdlk gum <subcommand> [args...]
 
-Drop-in Retina pixel-GUI upgrade for Charm's `gum` on Kitty-graphics terminals.
+100% standalone drop-in Retina pixel-GUI replacement for Charm's `gum` (zero external gum needed!).
 Add `alias gum='sdlk gum'` to your shell to upgrade existing gum scripts automatically:
-  choose   Glass picker card (supports piped stdin, --limit/--no-limit, --header, plus Label|Sub|img.png)
-  filter   Glass picker card with instant '/' fuzzy search open (--placeholder, piped stdin)
-  confirm  Glass Yes/No modal (--affirmative, --negative, --default)
-  input    Raycast-style text input (--placeholder, --value, --password, --header, --char-limit)
-  spin     Glass indeterminate spinner card (--title, --show-output, -- <cmd...>)
 
-Unsupported gum subcommands (style, table, format, pager, write...) and non-Kitty
-terminals transparently fall back to real `gum` if installed (or built-in TTY prompts).
+  Interactive Retina Cards:
+    choose   Glass picker card (piped stdin, --limit/--no-limit, --header, Label|Sub|img.png)
+    filter   Glass picker card with instant '/' fuzzy search open (--placeholder, piped stdin)
+    confirm  Centered glass Yes/No modal (--affirmative, --negative, --default)
+    input    Raycast-style text input (--placeholder, --value, --password, --header, --char-limit)
+    write    Spacious multi-line glass editor (--header, --placeholder, --value, --show-line-numbers)
+    file     Finder-style file browser with live PNG/BMP artwork & code previews (--all, --directory)
+    table    Interactive sortable CSV/TSV table with '/' filter (--separator, --file, --print)
+    pager    Smooth-scrolling log/diff viewer with live '/' search & diff coloring (--show-line-numbers)
+    spin     Indeterminate comet spinner card (--title, --show-output, -- <cmd...>)
+
+  Inline Scrollback Retina Cards (clean ANSI/Unicode when piped or captured):
+    format   Markdown & syntax-tinted code cards (-t markdown|code, -l LANG, --ansi)
+    style    Glass banner cards (--border rounded|double|thick|normal|none, --ansi|--retina)
+    join     Horizontal/vertical block stitching (--horizontal, --vertical, --retina)
+
+  Fast Native Utilities:
+    log      Colored structured logger (-l debug|info|warn|error|fatal, -t, --structured)
+    version  Print sdlk gum version
 EOF
     return 0
   fi
@@ -2972,24 +3776,20 @@ EOF
   local sub="$1"
   shift
 
-  # Subcommands we upgrade natively when Kitty graphics are available
   case "$sub" in
-    choose|filter|confirm|input|spin)
-      if ! can_use_gui_widget; then
-        local real_gum=""
-        if real_gum="$(find_real_gum)"; then
-          exec "$real_gum" "$sub" "$@"
-        fi
-        # No real gum installed either: fall through to clean built-in TTY handlers
-      fi
+    version|--version|-v)
+      printf 'sdlk gum %s (Retina drop-in)\n' "$SDLK_VERSION"
+      return 0
+      ;;
+    choose|filter|confirm|input|spin|file|table|write|pager|format|style|join|log)
       ;;
     *)
       local real_gum=""
       if real_gum="$(find_real_gum)"; then
         exec "$real_gum" "$sub" "$@"
       fi
-      err "gum subcommand '${sub}' requires upstream gum on PATH (brew install gum)"
-      return 127
+      err "Unknown gum subcommand: ${sub}"
+      return 2
       ;;
   esac
 
@@ -3157,6 +3957,52 @@ EOF
 
     spin)
       cmd_spin "$@"
+      return $?
+      ;;
+
+    file)
+      local rc=0
+      cmd_file "$@" || rc=$?
+      [ "$rc" -eq 255 ] && return 130
+      return "$rc"
+      ;;
+
+    table)
+      local rc=0
+      cmd_table "$@" || rc=$?
+      [ "$rc" -eq 255 ] && return 130
+      return "$rc"
+      ;;
+
+    write)
+      local rc=0
+      cmd_write "$@" || rc=$?
+      [ "$rc" -eq 255 ] && return 130
+      return "$rc"
+      ;;
+
+    pager)
+      cmd_pager "$@"
+      return $?
+      ;;
+
+    format)
+      cmd_format "$@"
+      return $?
+      ;;
+
+    style)
+      cmd_style "$@"
+      return $?
+      ;;
+
+    join)
+      cmd_join "$@"
+      return $?
+      ;;
+
+    log)
+      cmd_log "$@"
       return $?
       ;;
   esac
@@ -4128,10 +4974,14 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk ask [opts] Q A B...     Retina picker card (tabs, '/' fuzzy search, live PNG previews)
   sdlk confirm [opts] Q        Retina Yes/No modal card (exit 0/1/255, --json)
   sdlk input [opts] Prompt     Retina Raycast-style text input card (prints value)
+  sdlk write [opts] Prompt     Retina multi-line glass text editor (Ctrl+D submits)
   sdlk slider [opts] Prompt    Retina liquid-gradient numeric slider card (prints value)
+  sdlk file [opts] [PATH]      Retina Finder-style file browser (live PNG & code previews)
+  sdlk table [opts]            Retina sortable CSV/TSV table (interactive or --print)
+  sdlk pager [opts] [FILE]     Retina searchable document/diff viewer
   sdlk spin [opts] -- <cmd>    Retina spinner card while running a command
   sdlk progress [opts] Title   Retina progress card (stdin or -- <cmd>, sparkline, scrollable log)
-  sdlk gum <subcmd> ...        Drop-in Retina upgrade for Charm's gum (alias gum='sdlk gum')
+  sdlk gum <subcmd> ...        100% standalone Retina replacement for Charm's gum (alias gum='sdlk gum')
   sdlk run [--hud] <cmd> ...   Run any SDL3 or SDL2 binary with the Kitty driver
   sdlk env [--json|--fish]     Print SDL3/SDL2 Kitty environment exports
   sdlk config [show|set|get]   Persist defaults (rompath, snap-dir, theme, hud...)
@@ -4406,11 +5256,46 @@ _sdlk_completions() {
   cmd="${COMP_WORDS[1]:-}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=( $(compgen -W "mame mame-roms demo ask confirm progress run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
+    COMPREPLY=( $(compgen -W "mame mame-roms demo ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
     return 0
   fi
 
   case "$cmd" in
+    gum)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        COMPREPLY=( $(compgen -W "choose filter confirm input write spin file table pager format style join log version" -- "$cur") )
+      elif [ "$prev" = "--theme" ]; then
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      fi
+      ;;
+    file|table|write|pager|format|style|join|input|slider|spin)
+      if [ "$prev" = "--theme" ]; then
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$cmd" = "file" ]; then
+        COMPREPLY=( $(compgen -W "--all --directory --file --cursor --height --theme" -- "$cur") )
+      elif [ "$cmd" = "table" ]; then
+        COMPREPLY=( $(compgen -W "--separator --file --print --return-column --height --theme" -- "$cur") )
+      elif [ "$cmd" = "write" ]; then
+        COMPREPLY=( $(compgen -W "--header --placeholder --value --char-limit --show-line-numbers --theme" -- "$cur") )
+      elif [ "$cmd" = "pager" ]; then
+        COMPREPLY=( $(compgen -W "--show-line-numbers --title --theme" -- "$cur") )
+      elif [ "$cmd" = "format" ]; then
+        COMPREPLY=( $(compgen -W "--type --language --ansi --retina --theme" -- "$cur") )
+      elif [ "$cmd" = "style" ]; then
+        COMPREPLY=( $(compgen -W "--border --ansi --retina --theme" -- "$cur") )
+      elif [ "$cmd" = "join" ]; then
+        COMPREPLY=( $(compgen -W "--horizontal --vertical --retina --theme" -- "$cur") )
+      elif [ "$cmd" = "input" ]; then
+        COMPREPLY=( $(compgen -W "--placeholder --value --password --char-limit --header --theme" -- "$cur") )
+      elif [ "$cmd" = "slider" ]; then
+        COMPREPLY=( $(compgen -W "--min --max --step --value --unit --theme" -- "$cur") )
+      elif [ "$cmd" = "spin" ]; then
+        COMPREPLY=( $(compgen -W "--title --show-output --show-error --theme" -- "$cur") )
+      fi
+      ;;
+    log)
+      COMPREPLY=( $(compgen -W "--level --time --structured --file" -- "$cur") )
+      ;;
     demo|demos)
       COMPREPLY=( $(compgen -W "--list --json --hud fireworks mouse_paint imgui nuklear alpha_blit dirty dvd starfield solid key_probe tui_card" -- "$cur") )
       ;;
@@ -4484,7 +5369,19 @@ _sdlk() {
     'demo:Run bundled sdl-kitty demos'
     'ask:Render an inline Retina picker card'
     'confirm:Render a compact Yes/No confirmation card'
+    'input:Render a Retina single-line text input card'
+    'write:Render a Retina multi-line glass text editor'
+    'slider:Render a Retina numeric range slider card'
+    'file:Render a Retina file browser with live preview'
+    'table:Render a Retina sortable CSV/TSV data table'
+    'pager:Render a Retina searchable document/diff viewer'
+    'format:Render Markdown/code as an inline Retina card'
+    'style:Render a Retina glass banner or Unicode box'
+    'join:Join multi-line blocks horizontally or vertically'
+    'log:Fast zero-dependency structured logger'
+    'spin:Run a command with a Retina glass spinner'
     'progress:Render an inline Retina progress card'
+    'gum:Standalone drop-in replacement for Charm gum'
     'run:Run any SDL2/SDL3 binary with the Kitty driver'
     'env:Print SDL3/SDL2 Kitty environment exports'
     'config:Inspect or persist sdlk defaults'
@@ -4514,6 +5411,20 @@ _sdlk() {
     confirm)
       _values 'confirm' --default --yes-label --no-label --subtitle --theme --font-size --json
       ;;
+    gum)
+      _values 'gum subcommand' choose filter confirm input write spin file table pager format style join log version
+      ;;
+    file)    _values 'file' --all --directory --file --cursor --height --theme ;;
+    table)   _values 'table' --separator --file --print --return-column --height --theme ;;
+    write)   _values 'write' --header --placeholder --value --char-limit --show-line-numbers --theme ;;
+    pager)   _values 'pager' --show-line-numbers --title --theme ;;
+    format)  _values 'format' --type --language --ansi --retina --theme ;;
+    style)   _values 'style' --border --ansi --retina --theme ;;
+    join)    _values 'join' --horizontal --vertical --retina --theme ;;
+    log)     _values 'log' --level --time --structured --file ;;
+    input)   _values 'input' --placeholder --value --password --char-limit --header --theme ;;
+    slider)  _values 'slider' --min --max --step --value --unit --theme ;;
+    spin)    _values 'spin' --title --show-output --show-error --theme ;;
     progress)
       _values 'progress' --indeterminate --wait --auto-close --feed --subtitle --theme --font-size
       ;;
@@ -4548,7 +5459,20 @@ complete -c sdlk -n "__fish_use_subcommand" -a "mame-roms" -d "Download free leg
 complete -c sdlk -n "__fish_use_subcommand" -a "demo" -d "Run bundled demos"
 complete -c sdlk -n "__fish_use_subcommand" -a "ask" -d "Render Retina picker card"
 complete -c sdlk -n "__fish_use_subcommand" -a "confirm" -d "Render Yes/No confirmation card"
+complete -c sdlk -n "__fish_use_subcommand" -a "input" -d "Render Retina single-line input card"
+complete -c sdlk -n "__fish_use_subcommand" -a "write" -d "Render Retina multi-line glass editor"
+complete -c sdlk -n "__fish_use_subcommand" -a "slider" -d "Render Retina numeric slider card"
+complete -c sdlk -n "__fish_use_subcommand" -a "file" -d "Render Retina file browser with preview"
+complete -c sdlk -n "__fish_use_subcommand" -a "table" -d "Render Retina sortable CSV/TSV table"
+complete -c sdlk -n "__fish_use_subcommand" -a "pager" -d "Render Retina searchable document viewer"
+complete -c sdlk -n "__fish_use_subcommand" -a "format" -d "Render Markdown/code as inline Retina card"
+complete -c sdlk -n "__fish_use_subcommand" -a "style" -d "Render Retina glass banner or Unicode box"
+complete -c sdlk -n "__fish_use_subcommand" -a "join" -d "Join text blocks horizontally or vertically"
+complete -c sdlk -n "__fish_use_subcommand" -a "log" -d "Zero-dependency structured logger"
+complete -c sdlk -n "__fish_use_subcommand" -a "spin" -d "Run command under a Retina spinner"
 complete -c sdlk -n "__fish_use_subcommand" -a "progress" -d "Render Retina progress card"
+complete -c sdlk -n "__fish_use_subcommand" -a "gum" -d "Standalone drop-in for Charm gum"
+complete -c sdlk -n "__fish_seen_subcommand_from gum" -a "choose filter confirm input write spin file table pager format style join log version"
 complete -c sdlk -n "__fish_use_subcommand" -a "run" -d "Run any SDL2/SDL3 app with Kitty driver"
 complete -c sdlk -n "__fish_use_subcommand" -a "env" -d "Print SDL Kitty environment exports"
 complete -c sdlk -n "__fish_use_subcommand" -a "config" -d "Persist sdlk defaults"
@@ -4619,7 +5543,15 @@ main() {
     ask)                cmd_ask "$@" ;;
     confirm)            cmd_confirm "$@" ;;
     input)              cmd_input "$@" ;;
+    write)              cmd_write "$@" ;;
     slider)             cmd_slider "$@" ;;
+    file)               cmd_file "$@" ;;
+    table)              cmd_table "$@" ;;
+    pager)              cmd_pager "$@" ;;
+    format)             cmd_format "$@" ;;
+    style)              cmd_style "$@" ;;
+    join)               cmd_join "$@" ;;
+    log)                cmd_log "$@" ;;
     spin)               cmd_spin "$@" ;;
     progress)           cmd_progress "$@" ;;
     gum)                cmd_gum "$@" ;;
@@ -4638,7 +5570,7 @@ main() {
     *)
       err "Unknown command: ${cmd}"
       local guess=""
-      guess="$(suggest_closest "$cmd" mame mame-roms demo ask confirm progress run env config bench doctor setup completions upgrade uninstall version help || true)"
+      guess="$(suggest_closest "$cmd" mame mame-roms demo ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
       if [ -n "$guess" ]; then
         info "Did you mean: ${C_BOLD}sdlk ${guess}${C_RESET} ?" >&2
       else

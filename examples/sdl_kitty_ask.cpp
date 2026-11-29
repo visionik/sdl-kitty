@@ -48,8 +48,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <map>
 #include <poll.h>
 #include <string>
@@ -117,7 +119,12 @@ enum class CardMode {
     Progress,
     Confirm,
     Input,
-    Slider
+    Slider,
+    File,
+    Table,
+    Write,
+    Pager,
+    Render
 };
 
 struct AskConfig {
@@ -132,6 +139,11 @@ struct AskConfig {
     bool start_filter = false;
     bool password = false;
     bool default_yes = true;
+    bool show_hidden = false;
+    bool pick_files = true;
+    bool pick_dirs = false;
+    bool show_line_numbers = false;
+    bool static_print = false;
     int multi_limit = 0; /* 0 = unlimited in --multi */
     int char_limit = 256;
     int auto_close_ms = 0;
@@ -145,6 +157,10 @@ struct AskConfig {
     std::string theme;
     std::string out_path;
     std::string feed_path;
+    std::string input_path;
+    std::string separator = ",";
+    std::string render_kind = "markdown";
+    std::string border_style = "rounded";
     std::string question;
     std::string subtitle;
     std::string placeholder;
@@ -1556,6 +1572,44 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             cfg->mode = CardMode::Input;
         } else if (std::strcmp(a, "--slider") == 0) {
             cfg->mode = CardMode::Slider;
+        } else if (std::strcmp(a, "--file-browser") == 0) {
+            cfg->mode = CardMode::File;
+        } else if (std::strcmp(a, "--table") == 0) {
+            cfg->mode = CardMode::Table;
+        } else if (std::strcmp(a, "--write") == 0) {
+            cfg->mode = CardMode::Write;
+            if (cfg->char_limit == 256) cfg->char_limit = 0; /* unlimited by default in write */
+        } else if (std::strcmp(a, "--pager") == 0) {
+            cfg->mode = CardMode::Pager;
+        } else if (std::strcmp(a, "--render") == 0) {
+            cfg->mode = CardMode::Render;
+            cfg->static_print = true;
+        } else if (std::strcmp(a, "--all") == 0) {
+            cfg->show_hidden = true;
+        } else if (std::strcmp(a, "--directory") == 0) {
+            cfg->pick_dirs = true;
+        } else if (std::strcmp(a, "--directory-only") == 0) {
+            cfg->pick_dirs = true;
+            cfg->pick_files = false;
+        } else if (std::strcmp(a, "--file-only") == 0) {
+            cfg->pick_files = true;
+            cfg->pick_dirs = false;
+        } else if (std::strcmp(a, "--show-line-numbers") == 0) {
+            cfg->show_line_numbers = true;
+        } else if (std::strcmp(a, "--static") == 0) {
+            cfg->static_print = true;
+        } else if (std::strcmp(a, "--input-file") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--input-file requires a path\n"); return false; }
+            cfg->input_path = argv[++i];
+        } else if (std::strcmp(a, "--separator") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--separator requires a string\n"); return false; }
+            cfg->separator = argv[++i];
+        } else if (std::strcmp(a, "--kind") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--kind requires a type\n"); return false; }
+            cfg->render_kind = argv[++i];
+        } else if (std::strcmp(a, "--border") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--border requires a style\n"); return false; }
+            cfg->border_style = argv[++i];
         } else if (std::strcmp(a, "--print") == 0) {
             cfg->print_labels = true;
         } else if (std::strcmp(a, "--filter") == 0) {
@@ -1724,6 +1778,26 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
         if (!cfg->slider_val_set) cfg->slider_val = (cfg->slider_min + cfg->slider_max) * 0.5;
         if (cfg->slider_val < cfg->slider_min) cfg->slider_val = cfg->slider_min;
         if (cfg->slider_val > cfg->slider_max) cfg->slider_val = cfg->slider_max;
+        return true;
+    }
+    if (cfg->mode == CardMode::File) {
+        if (cfg->input_path.empty()) cfg->input_path = ".";
+        if (cfg->question.empty()) cfg->question = "Select a file";
+        return true;
+    }
+    if (cfg->mode == CardMode::Table) {
+        if (cfg->question.empty()) cfg->question = "Select a row";
+        return true;
+    }
+    if (cfg->mode == CardMode::Write) {
+        if (cfg->question.empty()) cfg->question = "Write";
+        return true;
+    }
+    if (cfg->mode == CardMode::Pager) {
+        if (cfg->question.empty()) cfg->question = "Viewer";
+        return true;
+    }
+    if (cfg->mode == CardMode::Render) {
         return true;
     }
 
@@ -4693,6 +4767,8 @@ static int run_slider_mode(const AskConfig &cfg, const AskTheme &theme,
     return write_text_result(cfg, format_slider_val(val, vstep));
 }
 
+#include "sdl_kitty_gum_widgets.hpp"
+
 } /* namespace */
 
 /* Fast native Kitty graphics (a=q) + keyboard (CSI ? u) probe on /dev/tty.
@@ -4892,6 +4968,21 @@ int main(int argc, char **argv)
         break;
     case CardMode::Slider:
         rc = run_slider_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::File:
+        rc = run_file_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Table:
+        rc = run_table_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Write:
+        rc = run_write_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Pager:
+        rc = run_pager_mode(cfg, theme, window, renderer, font, font_size);
+        break;
+    case CardMode::Render:
+        rc = run_render_mode(cfg, theme, window, renderer, font, font_size);
         break;
     case CardMode::Ask:
     default:

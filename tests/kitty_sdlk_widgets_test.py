@@ -839,10 +839,11 @@ def test_accretive_cli(repo_root: str) -> None:
     bash_comp = subprocess.check_output([sdlk, "completions", "bash"], text=True)
     subprocess.run(["/bin/bash", "-n"], input=bash_comp, text=True, check=True)
     assert "--limit" in bash_comp and "--selected" in bash_comp and "confirm)" in bash_comp
+    assert "gum)" in bash_comp and "pager" in bash_comp and "table" in bash_comp
     zsh_comp = subprocess.check_output([sdlk, "completions", "zsh"], text=True)
-    assert "#compdef sdlk" in zsh_comp
+    assert "#compdef sdlk" in zsh_comp and "gum:" in zsh_comp
     fish_comp = subprocess.check_output([sdlk, "completions", "fish"], text=True)
-    assert "complete -c sdlk" in fish_comp
+    assert "complete -c sdlk" in fish_comp and "gum" in fish_comp
 
     typo = subprocess.run([sdlk, "doctr"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert typo.returncode == 2 and "Did you mean:" in typo.stderr and "sdlk doctor" in typo.stderr, typo.stderr
@@ -850,6 +851,127 @@ def test_accretive_cli(repo_root: str) -> None:
     assert typo_conf.returncode == 2 and "sdlk confirm" in typo_conf.stderr, typo_conf.stderr
     typo_demo = subprocess.run([sdlk, "demo", "firewrok"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert typo_demo.returncode == 1 and "Did you mean:" in typo_demo.stderr and "sdlk demo fireworks" in typo_demo.stderr, typo_demo.stderr
+
+
+def test_gum_suite(repo_root: str, bin_path: str) -> None:
+    """Test 100% standalone Retina gum suite: file, table, write, pager, format, style, join, log, version."""
+    sdlk = os.path.join(repo_root, "scripts", "sdlk")
+    tmp = tempfile.mkdtemp(prefix="sdlk-gum-suite-")
+    try:
+        # Prepare test fixtures
+        sample_dir = os.path.join(tmp, "files")
+        os.makedirs(sample_dir)
+        sample_txt = os.path.join(sample_dir, "alpha.txt")
+        with open(sample_txt, "w") as f:
+            f.write("Hello from Retina file preview\nSecond line\n")
+        csv_path = os.path.join(tmp, "metrics.csv")
+        with open(csv_path, "w") as f:
+            f.write("Service,Backend,FPS\nMAME,SHM,120\nRex,SHM,115\nImGui,Base64,60\n")
+        md_path = os.path.join(tmp, "notes.md")
+        md_text = "# Release v0.6\n\n- Zero external deps\n- Retina cards\n\n> Crisp glass UI\n"
+        with open(md_path, "w") as f:
+            f.write(md_text)
+
+        # 13. C++ --file-browser (pick file + Esc cancel -> 255)
+        out_file = os.path.join(tmp, "file_pick.out")
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--file-browser", "--input-file", sample_dir, "--out", out_file, "Pick a file"],
+            [(0.20, b"j"), (0.20, b"\r")],
+        )
+        assert rc == 0, f"file-browser pick rc={rc}, err={err}"
+        picked = open(out_file).read().strip()
+        assert picked.endswith("/alpha.txt"), f"unexpected file pick: {picked!r}"
+
+        rc_c, err_c = run_ask_pty(
+            bin_path,
+            ["--file-browser", "--input-file", sample_dir, "--out", out_file, "Cancel file"],
+            [(0.20, b"\x1b")],
+        )
+        assert rc_c == 255, f"file-browser cancel rc={rc_c}, err={err_c}"
+
+        # 14. C++ --table (filter + pick row)
+        out_tbl = os.path.join(tmp, "table_pick.out")
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--table", "--input-file", csv_path, "--out", out_tbl, "Metrics"],
+            [(0.20, b"j"), (0.20, b"\r")],
+        )
+        assert rc == 0, f"table pick rc={rc}, err={err}"
+        row = open(out_tbl).read().strip()
+        assert row == "Rex,SHM,115", f"unexpected table row: {row!r}"
+
+        # 15. C++ --write (multi-line text + CSI-u Ctrl+D submit)
+        out_wr = os.path.join(tmp, "write.out")
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--write", "--show-line-numbers", "--placeholder", "Notes", "--out", out_wr, "Release Notes"],
+            [(0.20, b"line1\rline2"), (0.25, b"\x1b[100;5u")],
+        )
+        assert rc == 0, f"write rc={rc}, err={err}"
+        written = open(out_wr).read()
+        assert "line1\nline2" in written, f"unexpected write output: {written!r}"
+
+        # 16. C++ --pager (search + quit)
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--pager", "--show-line-numbers", "--input-file", md_path, "notes.md"],
+            [(0.20, b"/Retina\r"), (0.20, b"q")],
+        )
+        assert rc == 0, f"pager rc={rc}, err={err}"
+
+        # 17. C++ --render (markdown, code, style 1-frame inline scrollback cards)
+        for kind, extra in [
+            ("markdown", []),
+            ("code", ["bash"]),
+            ("style", ["--border", "double"]),
+        ]:
+            rc, err = run_ask_pty(
+                bin_path,
+                ["--render", "--kind", kind, "--input-file", md_path] + extra,
+                [],
+                fb="960x420",
+            )
+            assert rc == 0, f"render kind={kind} rc={rc}, err={err}"
+
+        # 18. Standalone `sdlk gum` CLI (piped/non-TTY: version, log, style+join UTF-8, format, table --print)
+        dumb_env = os.environ.copy()
+        dumb_env.pop("TERM_PROGRAM", None)
+        dumb_env["TERM"] = "dumb"
+
+        r_ver = subprocess.run([sdlk, "gum", "version"], env=dumb_env, text=True, capture_output=True, check=True)
+        assert "sdlk gum" in r_ver.stdout, r_ver.stdout
+
+        r_log = subprocess.run(
+            [sdlk, "gum", "log", "--level", "warn", "--structured", "Deploying", "env", "prod"],
+            env=dumb_env, text=True, capture_output=True, check=True,
+        )
+        assert "WARN" in r_log.stderr and "env=prod" in r_log.stderr, r_log.stderr
+
+        box1 = subprocess.check_output(
+            [sdlk, "gum", "style", "--border", "rounded", "Alpha\n42ms"], env=dumb_env, text=True
+        )
+        box2 = subprocess.check_output(
+            [sdlk, "gum", "style", "--border", "double", "Beta\n99%"], env=dumb_env, text=True
+        )
+        joined = subprocess.check_output(
+            [sdlk, "gum", "join", "--horizontal", box1, box2], env=dumb_env, text=True
+        )
+        jlines = [ln for ln in joined.splitlines() if ln.strip()]
+        assert len(jlines) == 4 and "│ Alpha │  ║ Beta ║" in jlines[1] and "│ 42ms  │  ║ 99%  ║" in jlines[2], jlines
+
+        r_fmt = subprocess.run(
+            [sdlk, "gum", "format"], input=md_text, env=dumb_env, text=True, capture_output=True, check=True
+        )
+        assert "Release v0.6" in r_fmt.stdout and "•" in r_fmt.stdout, r_fmt.stdout
+
+        r_tbl = subprocess.run(
+            [sdlk, "gum", "table", "--print"], input=open(csv_path).read(),
+            env=dumb_env, text=True, capture_output=True, check=True,
+        )
+        assert "Service" in r_tbl.stdout and "MAME" in r_tbl.stdout, r_tbl.stdout
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main() -> int:
@@ -860,7 +982,8 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 34 CLI + PTY widget assertions passed")
+    test_gum_suite(repo_root, bin_path)
+    print("kitty_sdlk_widgets_test: all 48 CLI + PTY widget & gum suite assertions passed")
     return 0
 
 
