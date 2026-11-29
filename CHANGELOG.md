@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.1] — 2026-11-29
+
+### Fixed
+- **Cross-terminal verification across Ghostty, Kitty, WezTerm, iTerm2, and Rex:**
+  - **Kitty (macOS OpenGL 4.1):** auto-enable `SDL_KITTY_PINGPONG=1` in `scripts/sdlk` to eliminate same-ID `(i=1, p=1)` SHM replacement flicker while keeping full SHM speed; skip unnecessary 2× pixel doubling when `TIOCGWINSZ` already reports true 2× Retina (`px_w >= 2000`).
+  - **iTerm2 (3.7.9):** default `SDL_KITTY_TRANSMIT=shm` locally (`~0.13ms` mean presents!) and `zlib` over SSH so missed SHM probes never fall back to raw 2 MiB `t=d` base64 (which overflows iTerm2's escape buffer).
+  - **WezTerm & nested terminal launches:** scrub stale parent-terminal env vars (`REX_SESSION`, `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`, `WEZTERM_EXECUTABLE`, `ITERM_SESSION_ID`) at `sdlk` startup when `TERM_PROGRAM` identifies the active terminal — preventing WezTerm/iTerm2 spawned from Rex/Kitty/Ghostty from matching the parent's profile and sending unsupported `a=f` dirty edits; cap WezTerm inline strip width at `1280px` for snappy full-frame zlib updates.
+  - **Rex `TIOCGWINSZ` guard:** keep `CSI 14t` pixel queries on Rex (honoring `terminals.toml` `window.ioctl_pixels = false`) while using fast zero-round-trip kernel `TIOCGWINSZ` on Kitty, Ghostty, WezTerm, and iTerm2.
+  - **Inline Retina typography & proportions:** target `1.15 × cell_h` (floor `22px`) in `responsive_font_size()` and cap inline strip width at `1800px / 132 cols` so cards stay crisp and balanced even on 240-column ultrawide terminals.
+
 ## [0.8.0] — 2026-11-29
 
 ### Added

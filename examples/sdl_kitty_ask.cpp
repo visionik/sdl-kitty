@@ -954,14 +954,14 @@ static float responsive_font_size(const AskConfig &cfg, float base_font_size, in
     if (ch_env && ch_env[0]) {
         const float cell_h = (float)std::atof(ch_env);
         if (cell_h >= 14.0f && cell_h <= 120.0f) {
-            /* Match native terminal glyph size (~1.05x physical cell_h, since
+            /* Match native terminal glyph size (~1.15x physical cell_h, since
              * proportional Geist cap-height is ~70% of em while mono cell_h is ~1.3x em),
              * gently bounded so narrow/short splits never clip. */
-            const float cell_target = cell_h * 1.05f;
+            const float cell_target = cell_h * 1.15f;
             target = std::min(cell_target, std::min((float)cur_w / 22.0f, (float)cur_h / 7.5f));
         }
     }
-    return clampf(target, 18.0f, 56.0f);
+    return clampf(target, 22.0f, 56.0f);
 }
 
 static void draw_chamfer_poly(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float ch,

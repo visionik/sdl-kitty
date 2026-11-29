@@ -5,7 +5,28 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.8.0}"
+SDLK_VERSION="${SDLK_VERSION:-0.8.1}"
+
+# Scrub stale parent-terminal env vars when the active terminal unambiguously
+# identifies itself (e.g. launching iTerm2/WezTerm from inside Rex/Kitty/Ghostty
+# otherwise inherits REX_SESSION / KITTY_WINDOW_ID and matches the wrong profile!).
+case "${TERM_PROGRAM:-}" in
+  iTerm.app)
+    unset REX_SESSION KITTY_WINDOW_ID GHOSTTY_RESOURCES_DIR WEZTERM_EXECUTABLE 2>/dev/null || true ;;
+  WezTerm)
+    unset REX_SESSION KITTY_WINDOW_ID GHOSTTY_RESOURCES_DIR ITERM_SESSION_ID 2>/dev/null || true ;;
+  ghostty)
+    unset REX_SESSION KITTY_WINDOW_ID WEZTERM_EXECUTABLE ITERM_SESSION_ID 2>/dev/null || true ;;
+  kitty)
+    unset REX_SESSION GHOSTTY_RESOURCES_DIR WEZTERM_EXECUTABLE ITERM_SESSION_ID 2>/dev/null || true ;;
+  rex)
+    unset KITTY_WINDOW_ID GHOSTTY_RESOURCES_DIR WEZTERM_EXECUTABLE ITERM_SESSION_ID 2>/dev/null || true ;;
+  "")
+    if [ "${TERM:-}" = "xterm-kitty" ]; then
+      unset REX_SESSION GHOSTTY_RESOURCES_DIR WEZTERM_EXECUTABLE ITERM_SESSION_ID 2>/dev/null || true
+    fi
+    ;;
+esac
 
 # ---------------------------------------------------------------------------
 # Path resolution (installed prefix OR in-tree repo checkout — zero forks in common case)
@@ -422,6 +443,22 @@ export_sdl_env() {
   fi
   if is_macos; then
     export DYLD_LIBRARY_PATH="${lib_paths}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+    # On macOS Kitty (OpenGL 4.1), replacing the same (i=1,p=1) SHM image in-place
+    # flashes between frames; ping-pong double-buffering (i=1 <-> i=2) uploads the
+    # new SHM frame before deleting the previous id for zero-flash SHM presents.
+    if [ -z "${SDL_KITTY_PINGPONG:-}" ] && { [ -n "${KITTY_WINDOW_ID:-}" ] || [ "${TERM:-}" = "xterm-kitty" ]; }; then
+      export SDL_KITTY_PINGPONG="1"
+    fi
+    # iTerm2 (>= 3.7.7): t=s SHM presents in ~0.13ms locally and o=z works over SSH;
+    # without an explicit transmit mode, a missed SHM probe falls back to 2 MiB raw t=d
+    # base64 which overflows iTerm2's escape parser.
+    if [ -z "${SDL_KITTY_TRANSMIT:-}" ] && { [ "${TERM_PROGRAM:-}" = "iTerm.app" ] || [ -n "${ITERM_SESSION_ID:-}" ]; }; then
+      if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
+        export SDL_KITTY_TRANSMIT="zlib"
+      else
+        export SDL_KITTY_TRANSMIT="shm"
+      fi
+    fi
   else
     export LD_LIBRARY_PATH="${lib_paths}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   fi
@@ -449,10 +486,16 @@ query_term_retina() {
   RETINA_CELL_W=16; RETINA_CELL_H=32
   RETINA_FB_MAX=""; RETINA_PLACE_CELLS="1"; RETINA_EFF_CELL_H=""
 
+  local is_rex=0
+  if [ "${TERM_PROGRAM:-}" = "rex" ] || [ -n "${REX_SESSION:-}" ]; then
+    is_rex=1
+  fi
+
   # Fast, race-free kernel TIOCGWINSZ first (populates rows, cols, xpixel, ypixel
-  # natively in Kitty, Ghostty, WezTerm, iTerm2, and Rex without PTY round-trips).
+  # natively in Kitty, Ghostty, WezTerm, and iTerm2 without PTY round-trips).
+  # Skip TIOCGWINSZ pixel sizes on Rex (terminals.toml: window.ioctl_pixels = false).
   local wsz=""
-  if command -v python3 >/dev/null 2>&1; then
+  if [ "$is_rex" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
     wsz="$(python3 -c 'import fcntl,termios,struct
 with open("/dev/tty","rb") as f:
  r,c,x,y=struct.unpack("HHHH",fcntl.ioctl(f,termios.TIOCGWINSZ,b"\0"*8))
@@ -503,9 +546,10 @@ EOF
     RETINA_CELL_H=$(( RETINA_PX_H / RETINA_ROWS ))
     [ "$RETINA_CELL_W" -lt 6 ] && RETINA_CELL_W=16
     [ "$RETINA_CELL_H" -lt 12 ] && RETINA_CELL_H=32
-    # Some macOS terminals report 1x logical points in CSI 14t; double to 2x Retina
-    # pixels when cell_h looks like 1x (<=26px) so Retina displays stay razor-sharp.
-    if [ "$(uname -s 2>/dev/null || true)" = "Darwin" ] && [ "$RETINA_CELL_H" -le 26 ]; then
+    # Some macOS terminals report 1x logical points in CSI 14t/TIOCGWINSZ; double
+    # to 2x Retina only when width < 2000px and cell_h <= 22px (avoid doubling
+    # terminals like Kitty that already report true 2x physical 3374x2100 pixels).
+    if [ "$(uname -s 2>/dev/null || true)" = "Darwin" ] && [ "$RETINA_PX_W" -lt 2000 ] && [ "$RETINA_CELL_H" -le 22 ]; then
       RETINA_PX_W=$(( RETINA_PX_W * 2 ))
       RETINA_PX_H=$(( RETINA_PX_H * 2 ))
       RETINA_CELL_W=$(( RETINA_CELL_W * 2 ))
@@ -558,8 +602,13 @@ compute_retina_strip() {
   local cw="$RETINA_CELL_W" ch="$RETINA_CELL_H"
 
   local vp_cols="$cols"
-  local max_px_cols=$(( 2400 / cw ))
-  [ "$max_px_cols" -lt 60 ] && max_px_cols=60
+  local max_px_w=1800
+  if [ "${TERM_PROGRAM:-}" = "WezTerm" ] || [ -n "${WEZTERM_EXECUTABLE:-}" ]; then
+    max_px_w=1280
+  fi
+  local max_px_cols=$(( max_px_w / cw ))
+  [ "$max_px_cols" -lt 72 ] && max_px_cols=72
+  [ "$max_px_cols" -gt 132 ] && max_px_cols=132
   [ "$vp_cols" -gt "$max_px_cols" ] && vp_cols="$max_px_cols"
   local fb_w=$(( vp_cols * cw ))
   [ "$fb_w" -gt "$RETINA_PX_W" ] && fb_w="$RETINA_PX_W"
@@ -801,11 +850,12 @@ run_imgui_inline_card() {
     [ "$start_row" -lt 1 ] && start_row=1
   fi
 
-  # True 1:1 physical Retina pixel sizing when CSI 14t succeeded (zero GPU stretch!)
+  # True 1:1 physical Retina pixel sizing when CSI 14t/TIOCGWINSZ succeeded (zero GPU stretch!)
   local fb_w=0 fb_h=0 place_c="1" eff_ch="$RETINA_CELL_H"
   if [ "$RETINA_PX_W" -ge 320 ] && [ "$RETINA_PX_H" -ge 200 ]; then
-    local max_vp_w=$(( 2400 / RETINA_CELL_W ))
-    [ "$max_vp_w" -lt 60 ] && max_vp_w=60
+    local max_vp_w=$(( 1800 / RETINA_CELL_W ))
+    [ "$max_vp_w" -lt 80 ] && max_vp_w=80
+    [ "$max_vp_w" -gt 132 ] && max_vp_w=132
     [ "$vp_w" -gt "$max_vp_w" ] && vp_w="$max_vp_w"
     fb_w=$(( vp_w * RETINA_CELL_W ))
     [ "$fb_w" -lt 640 ] && fb_w=640
