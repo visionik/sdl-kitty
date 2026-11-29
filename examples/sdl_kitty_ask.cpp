@@ -797,24 +797,22 @@ static void draw_liquid_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float frac,
         /* Compact pill (circle or short rounded rect): pure anti-aliased AddRectFilled */
         dl->AddRectFilled(p0, ImVec2(fill_x1, p1.y), u32(col_l), fr);
     } else {
-        /* Anti-aliased left & right circular end-caps + smooth horizontal gradient body */
+        /* Anti-aliased left & right circular end-caps + seamless horizontal gradient body */
         const float mid_x0 = p0.x + fr;
         const float mid_x1 = fill_x1 - fr;
-        const float u_mid0 = clampf(fr / std::max(1.0f, w), 0.0f, 1.0f);
-        const float u_mid1 = clampf((actual_w - fr) / std::max(1.0f, w), 0.0f, 1.0f);
-        const ImVec4 c_m0 = lerp_col(col_l, col_r, u_mid0);
-        const ImVec4 c_m1 = lerp_col(col_l, col_r, u_mid1);
 
         dl->AddCircleFilled(ImVec2(mid_x0, cy), fr, u32(col_l), 36);
         dl->AddCircleFilled(ImVec2(mid_x1, cy), fr, u32(c_end), 36);
         dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y), ImVec2(mid_x1, p1.y),
-                                    u32(c_m0), u32(c_m1), u32(c_m1), u32(c_m0));
+                                    u32(col_l), u32(c_end), u32(c_end), u32(col_l));
 
-        /* Subtle top gloss sheen strip along inner body */
-        dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y + 1.0f),
-                                    ImVec2(mid_x1, cy),
-                                    IM_COL32(255, 255, 255, 42), IM_COL32(255, 255, 255, 42),
-                                    IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+        /* Subtle top gloss sheen on progress tracks (omitted on short pill buttons to keep caps seamless) */
+        if (draw_track) {
+            dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y + 1.0f),
+                                        ImVec2(mid_x1, cy),
+                                        IM_COL32(255, 255, 255, 42), IM_COL32(255, 255, 255, 42),
+                                        IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+        }
 
         /* Animated gloss shimmer wave clipped inside pill body */
         if (active && (mid_x1 - mid_x0) > 12.0f) {

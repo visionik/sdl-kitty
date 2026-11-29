@@ -150,6 +150,10 @@ is_interactive_tty() {
   [ -t 1 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ "${TERM:-}" != "dumb" ]
 }
 
+has_controlling_tty() {
+  [ -r /dev/tty ] && [ -w /dev/tty ] && [ "${TERM:-}" != "dumb" ] && ( : </dev/tty ) 2>/dev/null
+}
+
 # Send an escape query to /dev/tty and read reply up to DA1 ('c') or timeout.
 # Note: called inside $(...), where stdout is a pipe, so check /dev/tty directly.
 tty_query() {
@@ -213,7 +217,7 @@ probe_kitty_graphics() {
     return $((1 - KITTY_GFX_OK))
   fi
   KITTY_GFX_PROBED=1
-  if ! is_interactive_tty; then
+  if ! has_controlling_tty; then
     KITTY_GFX_OK=0
     return 1
   fi
@@ -230,7 +234,7 @@ probe_kitty_graphics() {
 }
 
 probe_kitty_keyboard() {
-  if ! is_interactive_tty; then
+  if ! has_controlling_tty; then
     return 1
   fi
   local resp
@@ -748,6 +752,52 @@ rom_url() {
   printf 'https://www.mamedev.org/roms/%s/%s.zip' "$1" "$1"
 }
 
+# Display-only title/year metadata for locally owned classic arcade ROMs
+# (no download URLs — strictly improves launcher labels when users supply their own ROMs).
+# Format: id|Title|Year / Creator
+CLASSIC_ROM_META=(
+  "mslug|Metal Slug|1996 Nazca / SNK (Neo Geo)"
+  "mslug2|Metal Slug 2|1998 SNK (Neo Geo)"
+  "mslugx|Metal Slug X|1999 SNK (Neo Geo)"
+  "mslug3|Metal Slug 3|2000 SNK (Neo Geo)"
+  "1942|1942|1984 Capcom"
+  "1943|1943: The Battle of Midway|1987 Capcom"
+  "galaga|Galaga|1981 Namco"
+  "galaxian|Galaxian|1979 Namco"
+  "pacman|Pac-Man|1980 Namco / Midway"
+  "mspacman|Ms. Pac-Man|1981 Midway"
+  "dkong|Donkey Kong|1981 Nintendo"
+  "dkongjr|Donkey Kong Jr.|1982 Nintendo"
+  "sf2|Street Fighter II|1991 Capcom"
+  "sf2ce|Street Fighter II': Champion Edition|1992 Capcom"
+  "outrun|Out Run|1986 Sega"
+  "ddonpach|DoDonPachi|1997 Cave / Atlus"
+  "defender|Defender|1980 Williams"
+  "joust|Joust|1982 Williams"
+  "robotron|Robotron: 2084|1982 Williams"
+  "centiped|Centipede|1980 Atari"
+  "milliped|Millipede|1982 Atari"
+  "tempest|Tempest|1981 Atari"
+  "asteroid|Asteroids|1979 Atari"
+  "digdug|Dig Dug|1982 Namco"
+  "frogger|Frogger|1981 Konami / Sega"
+  "qbert|Q*bert|1982 Gottlieb"
+  "invaders|Space Invaders|1978 Taito"
+  "gauntlet|Gauntlet|1985 Atari Games"
+  "contra|Contra|1987 Konami"
+  "gradius|Gradius|1985 Konami"
+  "rtype|R-Type|1987 Irem"
+  "gng|Ghosts'n Goblins|1985 Capcom"
+  "tmnt|Teenage Mutant Ninja Turtles|1989 Konami"
+  "simpsons|The Simpsons|1991 Konami"
+  "mk|Mortal Kombat|1992 Midway"
+  "nbajam|NBA Jam|1993 Midway"
+  "shinobi|Shinobi|1987 Sega"
+  "bublbobl|Bubble Bobble|1986 Taito"
+  "arkanoid|Arkanoid|1986 Taito"
+  "tetris|Tetris|1988 Atari Games"
+)
+
 rom_title() {
   local want="$1" entry id rest
   for entry in "${MAME_ROM_CATALOG[@]}"; do
@@ -755,6 +805,14 @@ rom_title() {
     if [ "$id" = "$want" ]; then
       rest="${entry#*|}"
       rest="${rest#*|}"
+      printf '%s' "${rest%%|*}"
+      return 0
+    fi
+  done
+  for entry in "${CLASSIC_ROM_META[@]}"; do
+    id="${entry%%|*}"
+    if [ "$id" = "$want" ]; then
+      rest="${entry#*|}"
       printf '%s' "${rest%%|*}"
       return 0
     fi
@@ -769,6 +827,14 @@ rom_meta() {
     if [ "$id" = "$want" ]; then
       rest="${entry#*|}"
       rest="${rest#*|}"
+      printf '%s' "${rest#*|}"
+      return 0
+    fi
+  done
+  for entry in "${CLASSIC_ROM_META[@]}"; do
+    id="${entry%%|*}"
+    if [ "$id" = "$want" ]; then
+      rest="${entry#*|}"
       printf '%s' "${rest#*|}"
       return 0
     fi
@@ -2116,10 +2182,10 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk version                 Print version
 
 ${C_BOLD}Options:${C_RESET}
-  --hud[=SPEC]  Show live performance HUD at launch (e.g. --hud or --hud=pos=top-left,theme=amber)
+  --hud[=SPEC]  Show live performance HUD at launch (e.g. --hud or --hud=pos=top-left,theme=catppuccin)
 
 ${C_BOLD}In-app hotkeys:${C_RESET}
-  F12        Toggle live performance HUD (FPS, sparkline, TX ms, wire KB/f, dirty %)
+  F12        Toggle live performance HUD (Shift+F12 cycles corner; shows FPS, sparkline, TX, wire/MB/s, dirty %)
   F10        Save lossless PNG screenshot (Shift+F10: record MP4 video)
   F1         Toggle overlay help (when configured with toggle=F1)
 
@@ -2147,20 +2213,31 @@ cmd_launcher() {
   while true; do
     local ask_args=() actions=() r title meta snap pv rom_count=0
 
-    # Tab 1: MAME (all installed ROMs + download action — refreshed each loop!)
+    # Tab 1: MAME (installed ROMs — games with preview snapshots sorted first!)
     ask_args+=(--tab "MAME")
-    for r in $(installed_roms); do
+    local snapped_args=() snapped_acts=() plain_args=() plain_acts=()
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
       title="$(rom_title "$r")"
       meta="$(rom_meta "$r")"
       snap="$(rom_snap "$r" 2>/dev/null || true)"
       if [ -n "$snap" ]; then
-        ask_args+=("${title}|${meta}|${snap}")
+        snapped_args+=("${title}|${meta}|${snap}")
+        snapped_acts+=("mame:${r}")
       else
-        ask_args+=("${title}|${meta}")
+        plain_args+=("${title}|${meta}")
+        plain_acts+=("mame:${r}")
       fi
-      actions+=("mame:${r}")
       rom_count=$((rom_count + 1))
-    done
+    done < <(installed_roms)
+    if [ "${#snapped_args[@]}" -gt 0 ]; then
+      ask_args+=("${snapped_args[@]}")
+      actions+=("${snapped_acts[@]}")
+    fi
+    if [ "${#plain_args[@]}" -gt 0 ]; then
+      ask_args+=("${plain_args[@]}")
+      actions+=("${plain_acts[@]}")
+    fi
     if [ "$rom_count" -eq 0 ] && [ -n "$mame_bin" ] && [ -x "$mame_bin" ]; then
       ask_args+=("Open MAME menu|Launch MAME system browser in terminal")
       actions+=("mame:")

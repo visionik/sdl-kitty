@@ -82,4 +82,10 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/update_facts.py" --check)
   add_test(NAME kitty_terminals_md_fresh
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/terminals_toml_to_md.py" --check)
+  if(TARGET sdl_kitty_ask)
+    add_test(NAME kitty_sdlk_widgets_test
+      COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tests/kitty_sdlk_widgets_test.py"
+              "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:sdl_kitty_ask>")
+    set_tests_properties(kitty_sdlk_widgets_test PROPERTIES TIMEOUT 45)
+  endif()
 endif()
