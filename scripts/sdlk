@@ -1002,6 +1002,7 @@ _rom_init_snap_dirs() {
   local seen="|" d
   for d in \
     "$MAME_SNAP_DIR" \
+    "${PREFIX}/snap" \
     "${PWD}/snap" \
     "$HOME/mame/snap" \
     "$HOME/.mame/snap" \
@@ -2826,10 +2827,16 @@ EOF
   fi
 
   _collect_rom_dirs
-  local rom_count=0 r
+  _rom_init_snap_dirs
+  local rom_count=0 snap_matched=0 r
   while IFS= read -r r; do
-    [ -n "$r" ] && rom_count=$((rom_count + 1))
+    [ -n "$r" ] || continue
+    rom_count=$((rom_count + 1))
+    if rom_lookup_snap "$r"; then
+      snap_matched=$((snap_matched + 1))
+    fi
   done < <(installed_roms)
+  local snap_missing=$((rom_count - snap_matched))
 
   if [ "$json_out" -eq 1 ]; then
     local cfg_exists="false" ssh_flag="false" overall_ok="false"
@@ -2883,7 +2890,16 @@ EOF
     fi
     if [ "$rom_count" -eq 0 ]; then
       fixes+=("Run 'sdlk mame-roms' to download free legal ROMs or 'sdlk config set rompath <dir>'")
+    elif [ "$snap_matched" -eq 0 ]; then
+      fixes+=("No MAME snapshots matched your ROMs — run 'sdlk config set snap-dir <dir>' or press F10 in-game")
     fi
+    printf ']},"snaps":{"matched":%d,"missing":%d,"dirs":[' "$snap_matched" "$snap_missing"
+    first=1
+    for d in ${_SNAP_DIRS[@]+"${_SNAP_DIRS[@]}"}; do
+      [ "$first" -eq 0 ] && printf ','
+      first=0
+      json_str "$d"
+    done
     printf ']},"fixes":['
     first=1
     local fx
@@ -2977,6 +2993,16 @@ EOF
       rom_dirs_str="${_ROM_SEARCH_DIRS[*]}"
     fi
     ok "ROMs:     ${rom_count} ROM(s) found (${rom_dirs_str})"
+    if [ "$snap_matched" -gt 0 ]; then
+      local snap_dirs_str="${MAME_SNAP_DIR}"
+      if [ "${#_SNAP_DIRS[@]}" -gt 0 ]; then
+        local IFS='; '
+        snap_dirs_str="${_SNAP_DIRS[*]}"
+      fi
+      ok "Snaps:    ${snap_matched}/${rom_count} ROM(s) have preview artwork (${snap_dirs_str})"
+    else
+      info "Snaps:    0/${rom_count} ROM(s) have preview artwork (run 'sdlk config set snap-dir <dir>' or press F10 in-game)"
+    fi
   else
     info "ROMs:     none in ${ROMS_DIR} yet (run 'sdlk mame-roms' or 'sdlk config set rompath <dir>')"
   fi
