@@ -2328,7 +2328,9 @@ _progress_wrap_cmd() {
   tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/sdlk-wrap.XXXXXX")"
   cmd_pipe="${tmpdir}/out.fifo"
   mkfifo "$cmd_pipe"
-  trap 'if [ -n "${cmd_pid:-}" ]; then kill "$cmd_pid" 2>/dev/null || true; fi; rm -rf "$tmpdir" 2>/dev/null || true' EXIT
+  local _q_tmp
+  _q_tmp="$(printf '%q' "$tmpdir")"
+  trap "if [ -n \"\${cmd_pid:-}\" ]; then kill \"\$cmd_pid\" 2>/dev/null || true; fi; rm -rf -- ${_q_tmp} 2>/dev/null || true" EXIT
 
   "$@" >"$cmd_pipe" 2>&1 &
   cmd_pid=$!
@@ -4914,9 +4916,10 @@ EOF
 
   local archive="sdl-kitty-${ver}-${os_name}-${arch_name}.tar.gz"
   local base_url="https://github.com/visionik/sdl-kitty/releases/download/${target_tag}"
-  local tmpdir
+  local tmpdir _q_tmp
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' RETURN
+  _q_tmp="$(printf '%q' "$tmpdir")"
+  trap "rm -rf -- ${_q_tmp}; trap - RETURN" RETURN
 
   info "Downloading ${archive} and SHA256SUMS..."
   if ! curl -fsSL "${base_url}/${archive}" -o "${tmpdir}/${archive}" \
