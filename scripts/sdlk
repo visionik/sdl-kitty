@@ -1278,7 +1278,7 @@ EOF
   if [ "$mode" = "list" ]; then
     if [ "$json_out" -eq 1 ]; then
       _rom_init_snap_dirs
-      printf '{"roms_dir":%s,"catalog":[' "$(json_str "$ROMS_DIR")"
+      printf '{"roms_dir":'; json_str "$ROMS_DIR"; printf ',"catalog":['
       local first=1 entry id rest cat title meta inst snap
       for entry in "${MAME_ROM_CATALOG[@]}"; do
         id="${entry%%|*}"
@@ -1293,9 +1293,12 @@ EOF
         snap="$_ROM_SNAP"
         [ "$first" -eq 0 ] && printf ','
         first=0
-        printf '{"id":%s,"category":%s,"title":%s,"meta":%s,"installed":%s,"snap":%s}' \
-          "$(json_str "$id")" "$(json_str "$cat")" "$(json_str "$title")" "$(json_str "$meta")" \
-          "$inst" "$(json_str "$snap")"
+        printf '{"id":'; json_str "$id"
+        printf ',"category":'; json_str "$cat"
+        printf ',"title":'; json_str "$title"
+        printf ',"meta":'; json_str "$meta"
+        printf ',"installed":%s,"snap":' "$inst"; json_str "$snap"
+        printf '}'
       done
       printf ']}\n'
       return 0
@@ -1704,7 +1707,8 @@ EOF
     fi
 
     if [ "$json_out" -eq 1 ]; then
-      printf '{"mode":%s,"count":%d,"roms":[' "$(json_str "$list_mode")" "${#target_ids[@]}"
+      printf '{"mode":'; json_str "$list_mode"
+      printf ',"count":%d,"roms":[' "${#target_ids[@]}"
       local first=1 is_rec
       for r in ${target_ids[@]+"${target_ids[@]}"}; do
         rom_lookup_vars "$r"
@@ -1713,9 +1717,11 @@ EOF
         case "$recent_set" in *"|${r}|"*) is_rec="true" ;; esac
         [ "$first" -eq 0 ] && printf ','
         first=0
-        printf '{"id":%s,"title":%s,"meta":%s,"snap":%s,"recent":%s}' \
-          "$(json_str "$r")" "$(json_str "$_ROM_TITLE")" "$(json_str "$_ROM_META")" \
-          "$(json_str "$_ROM_SNAP")" "$is_rec"
+        printf '{"id":'; json_str "$r"
+        printf ',"title":'; json_str "$_ROM_TITLE"
+        printf ',"meta":'; json_str "$_ROM_META"
+        printf ',"snap":'; json_str "$_ROM_SNAP"
+        printf ',"recent":%s}' "$is_rec"
       done
       printf ']}\n'
       return 0
@@ -2485,12 +2491,13 @@ EOF
       [ -r "$CONFIG_ENV_FILE" ] && exists="true"
       local keys=(MAME_ROMPATH SDLK_ROMS_DIR SDLK_MAME_SNAP_DIR SDLK_MAME_BIN SDL_KITTY_ASK_THEME SDL_KITTY_HUD SDL_KITTY_TRANSMIT SDL_KITTY_ZLIB_LEVEL SDL_KITTY_ASK_FONT_SIZE)
       if [ "$json_out" -eq 1 ]; then
-        printf '{"file":%s,"exists":%s,"effective":{' "$(json_str "$CONFIG_ENV_FILE")" "$exists"
+        printf '{"file":'; json_str "$CONFIG_ENV_FILE"
+        printf ',"exists":%s,"effective":{' "$exists"
         local first=1 k
         for k in "${keys[@]}"; do
           [ "$first" -eq 0 ] && printf ','
           first=0
-          printf '%s:%s' "$(json_str "$k")" "$(json_str "${!k:-}")"
+          json_str "$k"; printf ':'; json_str "${!k:-}"
         done
         printf '}}\n'
         return 0
@@ -2979,25 +2986,29 @@ EOF
   if [ "$json_out" -eq 1 ]; then
     local ssh_flag="false"
     [ -n "${SSH_CONNECTION:-}" ] && ssh_flag="true"
-    printf '{"terminal":%s,"ssh":%s,"frames":%s,"results":[' \
-      "$(json_str "$term_kind")" "$ssh_flag" "$frames"
+    printf '{"terminal":'; json_str "$term_kind"
+    printf ',"ssh":%s,"frames":%s,"results":[' "$ssh_flag" "$frames"
     local first=1 r
     for r in "${rows[@]}"; do
       IFS='|' read -r label dim fps med p95 tx zl <<< "$r"
       [ "$first" -eq 0 ] && printf ','
       first=0
       if [ "$fps" = "n/a" ]; then
-        printf '{"mode":%s,"res":null,"fps":null,"median_ms":null,"p95_ms":null,"transmit":%s,"zlib_level":%s}' \
-          "$(json_str "$label")" "$(json_str "$tx")" "$zl"
+        printf '{"mode":'; json_str "$label"
+        printf ',"res":null,"fps":null,"median_ms":null,"p95_ms":null,"transmit":'; json_str "$tx"
+        printf ',"zlib_level":%s}' "$zl"
       else
-        printf '{"mode":%s,"res":%s,"fps":%s,"median_ms":%s,"p95_ms":%s,"transmit":%s,"zlib_level":%s}' \
-          "$(json_str "$label")" "$(json_str "$dim")" "$fps" "$med" "$p95" "$(json_str "$tx")" "$zl"
+        printf '{"mode":'; json_str "$label"
+        printf ',"res":'; json_str "$dim"
+        printf ',"fps":%s,"median_ms":%s,"p95_ms":%s,"transmit":' "$fps" "$med" "$p95"; json_str "$tx"
+        printf ',"zlib_level":%s}' "$zl"
       fi
     done
     printf '],"recommended":'
     if [ -n "$best_full_name" ]; then
-      printf '{"mode":%s,"transmit":%s,"zlib_level":%s,"fps":%s}' \
-        "$(json_str "$best_full_name")" "$(json_str "$best_tx")" "$best_zl" "$best_full_fps"
+      printf '{"mode":'; json_str "$best_full_name"
+      printf ',"transmit":'; json_str "$best_tx"
+      printf ',"zlib_level":%s,"fps":%s}' "$best_zl" "$best_full_fps"
     else
       printf 'null'
     fi
