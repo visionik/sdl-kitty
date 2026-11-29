@@ -627,6 +627,40 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
             kout, _ = p_ck.communicate(timeout=3.0)
             os.close(master)
             assert p_ck.returncode == k_rc and json.loads(kout.decode())["answer"] == k_ans, (k_args, p_ck.returncode, kout)
+
+        # 19. `--multi --limit N --selected A,B` cap enforcement (Space & Ctrl+A) + `sdlk ask --json`
+        rc_lim1, _ = run_ask_pty(
+            bin_path, ["--multi", "--limit", "2", "--selected", "Alpha,Gamma", "Max 2", "Alpha", "Beta", "Gamma", "Delta"],
+            [(0.12, b"\x1b[B"), (0.12, b" "), (0.18, b"\r")],
+        )
+        assert rc_lim1 == 5, f"--limit 2 Space cap expected 5, got {rc_lim1}"
+        rc_lim2, _ = run_ask_pty(
+            bin_path, ["--multi", "--limit", "2", "Ctrl+A cap", "Alpha", "Beta", "Gamma", "Delta"],
+            [(0.15, b"\x1b[97;5u"), (0.18, b"\r")],
+        )
+        assert rc_lim2 == 3, f"--limit 2 Ctrl+A cap expected 3, got {rc_lim2}"
+
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 100, 1280, 720))
+        def _ctty_sel():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p_sel = subprocess.Popen(
+            [sdlk, "ask", "--multi", "--limit", "2", "--selected", "0,2", "--json",
+             "Preselected?", "Alpha|1st", "Beta|2nd", "Gamma|3rd"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**env, "KITTY_WINDOW_ID": "1"},
+            preexec_fn=_ctty_sel, pass_fds=(slave,),
+        )
+        os.close(slave)
+        p_sel.stdin.close()
+        drain_pty(master, 0.45)
+        safe_write(master, b"\r")
+        drain_pty(master, 0.25)
+        sel_out, _ = p_sel.communicate(timeout=3.0)
+        os.close(master)
+        sel_j = json.loads(sel_out.decode())
+        assert p_sel.returncode == 0 and sel_j["indices"] == [0, 2] and sel_j["selected"] == ["Alpha", "Gamma"], (p_sel.returncode, sel_j)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -706,6 +740,11 @@ def test_accretive_cli(repo_root: str) -> None:
         doc_nosnap = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], env=no_snap_env, text=True))
         assert doc_nosnap["snaps"]["matched"] == 0 and doc_nosnap["snaps"]["missing"] >= 1, doc_nosnap
         assert any("snap-dir" in fx for fx in doc_nosnap["fixes"]), doc_nosnap["fixes"]
+        # Subdir snapshot (<snap>/<rom>/0000.png) discovery
+        os.makedirs(os.path.join(no_snap_env["SDLK_MAME_SNAP_DIR"], "zztest_nosnap"), exist_ok=True)
+        open(os.path.join(no_snap_env["SDLK_MAME_SNAP_DIR"], "zztest_nosnap", "0000.png"), "wb").write(b"\x89PNG")
+        doc_sub = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], env=no_snap_env, text=True))
+        assert doc_sub["snaps"]["matched"] == 1, doc_sub["snaps"]
 
         subprocess.run([sdlk, "mame", "1942"], env=base_env, check=True)
         subprocess.run([sdlk, "mame", "mslug"], env=base_env, check=True)
@@ -726,6 +765,7 @@ def test_accretive_cli(repo_root: str) -> None:
     # 12. Shell completions (bash syntax check + zsh + fish) & typo suggestions
     bash_comp = subprocess.check_output([sdlk, "completions", "bash"], text=True)
     subprocess.run(["/bin/bash", "-n"], input=bash_comp, text=True, check=True)
+    assert "--limit" in bash_comp and "--selected" in bash_comp and "confirm)" in bash_comp
     zsh_comp = subprocess.check_output([sdlk, "completions", "zsh"], text=True)
     assert "#compdef sdlk" in zsh_comp
     fish_comp = subprocess.check_output([sdlk, "completions", "fish"], text=True)
@@ -747,7 +787,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 31 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 34 CLI + PTY widget assertions passed")
     return 0
 
 

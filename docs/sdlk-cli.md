@@ -12,7 +12,7 @@
 | `sdlk mame --recent [--json]` | Show recently played arcade games in MRU order |
 | `sdlk mame-roms [--list [--json]\|--all]` | Browse or download official free non-commercial ROMs from `mamedev.org` |
 | `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `imgui`, `mouse_paint`, ...) |
-| `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--tab`, `--preview`, `--theme`; plain-TTY fallback outside Kitty) |
+| `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--limit N`, `--selected A,B`, `--tab`, `--preview`, `--theme`; plain-TTY fallback) |
 | `sdlk confirm [opts] "Question?"` | Render a compact Yes/No Retina confirmation dialog (`--default yes\|no`, `--yes-label`, `--no-label`, `--json`; exit `0`/`1`/`255`; `[Y/n]` TTY fallback) |
 | `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card (`--indeterminate` comet bar, sparkline, ETA, 2000-line timestamped log) |
 | `sdlk progress [opts] ["Title"] -- <cmd...>` | Wrap any command in a live progress card (auto-parses CMake/Ninja/CTest/`%`; exact exit code; plain passthrough outside Kitty) |
