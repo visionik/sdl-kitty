@@ -1787,6 +1787,13 @@ cmd_demo() {
 
   if [ -z "$target_bin" ] || [ ! -x "$target_bin" ]; then
     err "Unknown or unbuilt demo: ${name}"
+    local demo_ids=() e
+    for e in "${DEMO_CATALOG[@]}"; do demo_ids+=("${e%%|*}"); done
+    local guess=""
+    guess="$(suggest_closest "$name" "${demo_ids[@]}" || true)"
+    if [ -n "$guess" ]; then
+      info "Did you mean: ${C_BOLD}sdlk demo ${guess}${C_RESET} ?" >&2
+    fi
     err "Run 'sdlk demo --list' to see available demos."
     return 1
   fi
@@ -2714,6 +2721,7 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk bench [--apply]         Benchmark this terminal & recommend fastest settings
   sdlk doctor [--json]         Probe terminal graphics/keyboard, SDL2/3 & MAME status
   sdlk setup                   Interactive MAME + free ROMs setup wizard
+  sdlk completions <shell>     Print bash, zsh, or fish tab completions
   sdlk upgrade [--check]       Update to latest GitHub Release (SHA256 verified)
   sdlk uninstall               Remove local install
   sdlk version                 Print version
@@ -2873,6 +2881,205 @@ cmd_launcher() {
   done
 }
 
+# Pure-bash typo suggestion (prefix + ordered subsequence + shared-char score).
+suggest_closest() {
+  local want="$1"
+  shift
+  local best="" best_score=0 cand i len_w=${#want} len_c score ch rem
+  [ "$len_w" -eq 0 ] && return 1
+  for cand in "$@"; do
+    len_c=${#cand}
+    score=0
+    case "$cand" in
+      "${want}"*) score=$((score + 40)) ;;
+    esac
+    case "$want" in
+      "${cand}"*) score=$((score + 30)) ;;
+    esac
+    # Count matched characters in order (greedy subsequence)
+    rem="$cand"
+    i=0
+    while [ "$i" -lt "$len_w" ]; do
+      ch="${want:$i:1}"
+      case "$rem" in
+        *"$ch"*)
+          score=$((score + 10))
+          rem="${rem#*"$ch"}"
+          ;;
+      esac
+      i=$((i + 1))
+    done
+    # Also reward matching first character and similar length
+    [ "${want:0:1}" = "${cand:0:1}" ] && score=$((score + 12))
+    local diff=$((len_w - len_c))
+    [ "$diff" -lt 0 ] && diff=$((-diff))
+    score=$((score - diff * 4))
+    if [ "$score" -gt "$best_score" ]; then
+      best_score="$score"
+      best="$cand"
+    fi
+  done
+  if [ "$best_score" -ge 25 ] && [ -n "$best" ]; then
+    printf '%s' "$best"
+    return 0
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# sdlk completions — dynamic tab completion scripts for bash, zsh, and fish
+# ---------------------------------------------------------------------------
+cmd_completions() {
+  local shell="${1:-}"
+  if [ -z "$shell" ] || [ "$shell" = "-h" ] || [ "$shell" = "--help" ]; then
+    cat <<'EOF'
+Usage: sdlk completions <bash|zsh|fish>
+
+Print shell tab-completion code for sdlk (commands, demos, config keys, themes,
+and installed MAME ROMs).
+
+Examples:
+  eval "$(sdlk completions bash)"
+  eval "$(sdlk completions zsh)"
+  sdlk completions fish | source
+EOF
+    return 0
+  fi
+
+  case "$shell" in
+    bash)
+      cat <<'EOF'
+_sdlk_completions() {
+  local cur prev cmd
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD-1]}"
+  cmd="${COMP_WORDS[1]:-}"
+
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    COMPREPLY=( $(compgen -W "mame mame-roms demo ask progress run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
+    return 0
+  fi
+
+  case "$cmd" in
+    demo|demos)
+      COMPREPLY=( $(compgen -W "--list --json --hud fireworks mouse_paint imgui nuklear alpha_blit dirty dvd starfield solid key_probe tui_card" -- "$cur") )
+      ;;
+    mame)
+      local roms=""
+      roms="$(sdlk mame-roms --list 2>/dev/null | awk '/\[installed\]/{print $1}')"
+      COMPREPLY=( $(compgen -W "--hud $roms" -- "$cur") )
+      ;;
+    config|cfg)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        COMPREPLY=( $(compgen -W "show get set unset path" -- "$cur") )
+      elif [ "$COMP_CWORD" -eq 3 ]; then
+        COMPREPLY=( $(compgen -W "rompath roms-dir snap-dir mame theme hud transmit zlib-level font-size" -- "$cur") )
+      elif [ "$prev" = "theme" ]; then
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+      elif [ "$prev" = "transmit" ]; then
+        COMPREPLY=( $(compgen -W "shm zlib direct" -- "$cur") )
+      fi
+      ;;
+    doctor|check)
+      COMPREPLY=( $(compgen -W "--json" -- "$cur") )
+      ;;
+    env)
+      COMPREPLY=( $(compgen -W "--json --fish --posix" -- "$cur") )
+      ;;
+    bench|benchmark)
+      COMPREPLY=( $(compgen -W "--frames --quick --apply" -- "$cur") )
+      ;;
+    completions)
+      COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
+      ;;
+  esac
+}
+complete -F _sdlk_completions sdlk
+EOF
+      ;;
+    zsh)
+      cat <<'EOF'
+#compdef sdlk
+_sdlk() {
+  local -a subcmds
+  subcmds=(
+    'mame:Launch MAME in your terminal'
+    'mame-roms:Browse or download free legal MAME ROMs'
+    'demo:Run bundled sdl-kitty demos'
+    'ask:Render an inline Retina picker card'
+    'progress:Render an inline Retina progress card'
+    'run:Run any SDL2/SDL3 binary with the Kitty driver'
+    'env:Print SDL3/SDL2 Kitty environment exports'
+    'config:Inspect or persist sdlk defaults'
+    'bench:Benchmark this terminal and tune settings'
+    'doctor:Probe Kitty graphics/keyboard, SDL2/3 and MAME'
+    'setup:Interactive setup wizard'
+    'completions:Print bash, zsh, or fish completions'
+    'upgrade:Update sdl-kitty from GitHub Releases'
+    'uninstall:Remove local sdl-kitty install'
+    'version:Print sdlk version'
+    'help:Show usage help'
+  )
+  if (( CURRENT == 2 )); then
+    _describe -t commands 'sdlk command' subcmds
+    return
+  fi
+  case "$words[2]" in
+    demo|demos)
+      _values 'demo' --list --json --hud fireworks mouse_paint imgui nuklear alpha_blit dirty dvd starfield solid key_probe tui_card
+      ;;
+    config|cfg)
+      if (( CURRENT == 3 )); then
+        _values 'action' show get set unset path
+      elif (( CURRENT == 4 )); then
+        _values 'key' rompath roms-dir snap-dir mame theme hud transmit zlib-level font-size
+      elif [[ "$words[4]" == "theme" ]]; then
+        _values 'theme' tokyo catppuccin nord amber light
+      elif [[ "$words[4]" == "transmit" ]]; then
+        _values 'transmit' shm zlib direct
+      fi
+      ;;
+    doctor|check) _values 'opt' --json ;;
+    env)          _values 'opt' --json --fish --posix ;;
+    bench)        _values 'opt' --frames --quick --apply ;;
+    completions)  _values 'shell' bash zsh fish ;;
+  esac
+}
+compdef _sdlk sdlk
+EOF
+      ;;
+    fish)
+      cat <<'EOF'
+complete -c sdlk -f
+complete -c sdlk -n "__fish_use_subcommand" -a "mame" -d "Launch MAME in your terminal"
+complete -c sdlk -n "__fish_use_subcommand" -a "mame-roms" -d "Download free legal MAME ROMs"
+complete -c sdlk -n "__fish_use_subcommand" -a "demo" -d "Run bundled demos"
+complete -c sdlk -n "__fish_use_subcommand" -a "ask" -d "Render Retina picker card"
+complete -c sdlk -n "__fish_use_subcommand" -a "progress" -d "Render Retina progress card"
+complete -c sdlk -n "__fish_use_subcommand" -a "run" -d "Run any SDL2/SDL3 app with Kitty driver"
+complete -c sdlk -n "__fish_use_subcommand" -a "env" -d "Print SDL Kitty environment exports"
+complete -c sdlk -n "__fish_use_subcommand" -a "config" -d "Persist sdlk defaults"
+complete -c sdlk -n "__fish_use_subcommand" -a "bench" -d "Benchmark terminal & tune settings"
+complete -c sdlk -n "__fish_use_subcommand" -a "doctor" -d "Diagnose terminal, SDL & MAME"
+complete -c sdlk -n "__fish_use_subcommand" -a "setup" -d "Interactive setup wizard"
+complete -c sdlk -n "__fish_use_subcommand" -a "completions" -d "Print shell completions"
+complete -c sdlk -n "__fish_use_subcommand" -a "upgrade" -d "Update from GitHub Releases"
+complete -c sdlk -n "__fish_seen_subcommand_from demo" -a "fireworks mouse_paint imgui nuklear alpha_blit dirty dvd starfield solid key_probe tui_card"
+complete -c sdlk -n "__fish_seen_subcommand_from config" -a "show get set unset path"
+complete -c sdlk -n "__fish_seen_subcommand_from completions" -a "bash zsh fish"
+complete -c sdlk -n "__fish_seen_subcommand_from doctor" -l json -d "Emit JSON diagnostics"
+complete -c sdlk -n "__fish_seen_subcommand_from env" -l json -d "Emit JSON env map"
+complete -c sdlk -n "__fish_seen_subcommand_from env" -l fish -d "Emit fish set -gx exports"
+EOF
+      ;;
+    *)
+      err "Unsupported shell: ${shell} (choose: bash, zsh, fish)"
+      return 2
+      ;;
+  esac
+}
+
 # ---------------------------------------------------------------------------
 # Main dispatch
 # ---------------------------------------------------------------------------
@@ -2903,13 +3110,20 @@ main() {
     bench|benchmark)    cmd_bench "$@" ;;
     doctor|check)       cmd_doctor "$@" ;;
     setup|init)         cmd_setup "$@" ;;
+    completions|completion) cmd_completions "$@" ;;
     upgrade|update)     cmd_upgrade "$@" ;;
     uninstall)          cmd_uninstall "$@" ;;
     version|-v|--version) printf 'sdlk %s\n' "$SDLK_VERSION" ;;
     help|-h|--help)     usage ;;
     *)
       err "Unknown command: ${cmd}"
-      usage >&2
+      local guess=""
+      guess="$(suggest_closest "$cmd" mame mame-roms demo ask progress run env config bench doctor setup completions upgrade uninstall version help || true)"
+      if [ -n "$guess" ]; then
+        info "Did you mean: ${C_BOLD}sdlk ${guess}${C_RESET} ?" >&2
+      else
+        usage >&2
+      fi
       return 2
       ;;
   esac
