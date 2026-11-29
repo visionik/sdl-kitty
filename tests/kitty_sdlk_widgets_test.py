@@ -332,6 +332,52 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         assert p_pipe.returncode == 0 and pipe_out.decode().strip() == "feat/sdlk-accretive", (
             p_pipe.returncode, pipe_out, pipe_err
         )
+
+        # 11. --filter (immediate fuzzy search) & --default (pre-selected label)
+        rc_flt, err_flt = run_ask_pty(
+            bin_path, ["--filter", "Pick", "1942", "Galaga", "Metal Slug"],
+            [(0.18, b"ms"), (0.20, b"\r")],
+        )
+        assert rc_flt == 2, f"--filter expected rc=2, got {rc_flt}: {err_flt}"
+
+        rc_def, err_def = run_ask_pty(
+            bin_path, ["--default", "Galaga", "Pick", "1942", "Galaga", "Metal Slug"],
+            [(0.20, b"\r")],
+        )
+        assert rc_def == 1, f"--default expected rc=1, got {rc_def}: {err_def}"
+
+        # 12. Plain-TTY fallback for `sdlk ask --print` outside Kitty (SDLK_NO_GUI_PROMPT=1)
+        master, slave = pty.openpty()
+        def _ctty_plain():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p_plain = subprocess.Popen(
+            [sdlk, "ask", "--print", "Pick one"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**os.environ, "SDLK_NO_GUI_PROMPT": "1", "TERM": "xterm-256color"},
+            preexec_fn=_ctty_plain, pass_fds=(slave,),
+        )
+        os.close(slave)
+        p_plain.stdin.write(b"Alpha|First\nBeta|Second\nGamma|Third\n")
+        p_plain.stdin.close()
+        tty_buf = b""
+        sent_choice = False
+        t_dead = time.time() + 2.5
+        while time.time() < t_dead and p_plain.poll() is None:
+            r, _, _ = select.select([master], [], [], 0.03)
+            if r:
+                try:
+                    tty_buf += os.read(master, 4096)
+                except OSError:
+                    break
+                if not sent_choice and b"Choice" in tty_buf:
+                    safe_write(master, b"2\n")
+                    sent_choice = True
+        plain_out, plain_err = p_plain.communicate(timeout=3.0)
+        os.close(master)
+        assert p_plain.returncode == 0 and plain_out.decode().strip() == "Beta", (
+            p_plain.returncode, plain_out, plain_err
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -438,7 +484,7 @@ def main() -> int:
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 17 CLI + PTY widget assertions passed")
+    print("kitty_sdlk_widgets_test: all 20 CLI + PTY widget assertions passed")
     return 0
 
 
