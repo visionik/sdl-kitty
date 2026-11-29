@@ -699,7 +699,8 @@ enum class VecIcon {
     Search,
     Spinner,
     Gamepad,
-    Sparkle
+    Sparkle,
+    Terminal
 };
 
 static void draw_vec_icon(ImDrawList *dl, ImVec2 center, float r, VecIcon kind,
@@ -826,6 +827,27 @@ static void draw_vec_icon(ImDrawList *dl, ImVec2 center, float r, VecIcon kind,
         };
         dl->AddConvexPolyFilled(star, 8, u32(with_alpha(col, 0.22f)));
         dl->AddPolyline(star, 8, cu, ImDrawFlags_Closed, th * 0.7f);
+        break;
+    }
+    case VecIcon::Terminal: {
+        const ImVec2 b0(center.x - r * 0.92f, center.y - r * 0.68f);
+        const ImVec2 b1(center.x + r * 0.92f, center.y + r * 0.68f);
+        dl->AddRectFilled(b0, b1, u32(with_alpha(col, 0.12f)), r * 0.22f);
+        dl->AddRect(b0, b1, u32(with_alpha(col, 0.72f)), r * 0.22f, 0, th * 0.8f);
+        /* Top chrome bar divider */
+        const float top_y = b0.y + r * 0.34f;
+        dl->AddLine(ImVec2(b0.x + 2.0f, top_y), ImVec2(b1.x - 2.0f, top_y),
+                    u32(with_alpha(col, 0.35f)), 1.0f);
+        /* Prompt chevron '>' + cursor '_' */
+        const float py = top_y + (b1.y - top_y) * 0.52f;
+        ImVec2 chev[3] = {
+            ImVec2(center.x - r * 0.52f, py - r * 0.22f),
+            ImVec2(center.x - r * 0.22f, py),
+            ImVec2(center.x - r * 0.52f, py + r * 0.22f)
+        };
+        dl->AddPolyline(chev, 3, cu, ImDrawFlags_None, th * 0.85f);
+        dl->AddLine(ImVec2(center.x - r * 0.04f, py + r * 0.20f),
+                    ImVec2(center.x + r * 0.44f, py + r * 0.20f), cu, th * 0.85f);
         break;
     }
     case VecIcon::None:
@@ -3244,19 +3266,44 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                             ImVec2(rp0.x + (rpw - rts.x) * 0.5f, rp0.y + (rph - rts.y) * 0.5f),
                             u32(with_alpha(theme.text_muted, 0.92f * fade)), res_buf);
             } else if (bw > 20.0f && bh > 20.0f) {
-                /* Minimalist vector fallback card when this item has no preview PNG */
+                /* Context-aware vector preview card matched to tab/item category */
+                const std::string &tname = cfg.tabs[(size_t)active_tab].name;
+                VecIcon fb_icon = VecIcon::Sparkle;
+                ImVec4 fb_col = theme.accent;
+                const char *ph = "Ready to launch";
+                if (tname == "Tools") {
+                    fb_icon = (fopt && fopt->label.find("Download") != std::string::npos)
+                                  ? VecIcon::Download
+                                  : VecIcon::Terminal;
+                    fb_col = theme.accent2;
+                    ph = "Built-in sdlk tool";
+                } else if (tname == "Demos") {
+                    fb_icon = VecIcon::Sparkle;
+                    fb_col = theme.accent2;
+                    ph = "Interactive SDL3 demo";
+                } else if (tname == "MAME") {
+                    if (fopt && fopt->label.find("Download") != std::string::npos) {
+                        fb_icon = VecIcon::Download;
+                        fb_col = theme.accent2;
+                        ph = "Free legal mamedev.org ROMs";
+                    } else {
+                        fb_icon = VecIcon::Gamepad;
+                        fb_col = theme.accent;
+                        ph = "Press F10 in-game to save snap";
+                    }
+                }
                 const ImVec2 ic((img_box0.x + img_box1.x) * 0.5f,
-                                (img_box0.y + img_box1.y) * 0.5f - font_size * 0.25f);
+                                (img_box0.y + img_box1.y) * 0.5f - font_size * 0.28f);
                 const float ir = clampf(std::min(bw, bh) * 0.16f, 20.0f, 38.0f);
-                dl->AddCircleFilled(ic, ir * 1.45f, u32(with_alpha(theme.accent, 0.08f * fade)), 32);
-                draw_vec_icon(dl, ic, ir, VecIcon::Gamepad,
-                              with_alpha(theme.accent, 0.72f * fade), now_sec);
-                const char *ph = "No preview artwork";
-                const float ph_sz = font_size * 0.66f;
+                dl->AddCircle(ic, ir * 1.95f, u32(with_alpha(fb_col, 0.12f * fade)), 40, 1.0f);
+                dl->AddCircleFilled(ic, ir * 1.45f, u32(with_alpha(fb_col, 0.09f * fade)), 32);
+                dl->AddCircle(ic, ir * 1.45f, u32(with_alpha(fb_col, 0.24f * fade)), 32, 1.0f);
+                draw_vec_icon(dl, ic, ir, fb_icon, with_alpha(fb_col, 0.85f * fade), now_sec);
+                const float ph_sz = font_size * 0.64f;
                 const ImVec2 phs = font->CalcTextSizeA(ph_sz, FLT_MAX, 0.0f, ph);
                 dl->AddText(font, ph_sz,
-                            ImVec2(ic.x - phs.x * 0.5f, ic.y + ir * 1.65f),
-                            u32(with_alpha(theme.text_muted, 0.70f * fade)), ph);
+                            ImVec2(ic.x - phs.x * 0.5f, ic.y + ir * 2.15f),
+                            u32(with_alpha(theme.text_muted, 0.78f * fade)), ph);
             }
 
             dl->AddRect(img_box0, img_box1, u32(with_alpha(theme.border, 0.75f)), 10.0f, 0, 1.0f);
