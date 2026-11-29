@@ -333,6 +333,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         os.close(slave)
         p_pipe.stdin.write(b"main|Prod\nfeat/sdlk-accretive|Bets\nfeat/gum-drop-in|Wave2\n")
         p_pipe.stdin.close()
+        p_pipe.stdin = None
         drain_pty(master, 0.50)
         safe_write(master, b"\x1b[B")
         drain_pty(master, 0.20)
@@ -371,6 +372,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         os.close(slave)
         p_plain.stdin.write(b"Alpha|First\nBeta|Second\nGamma|Third\n")
         p_plain.stdin.close()
+        p_plain.stdin = None
         tty_buf = b""
         sent_choice = False
         t_dead = time.time() + 2.5
@@ -403,6 +405,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         )
         os.close(slave)
         p_j.stdin.close()
+        p_j.stdin = None
         drain_pty(master, 0.50)
         safe_write(master, b"\x1b[B")
         drain_pty(master, 0.20)
@@ -428,6 +431,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         )
         os.close(slave)
         p_jc.stdin.close()
+        p_jc.stdin = None
         jc_buf = b""
         sent_q = False
         t_jc = time.time() + 2.5
@@ -600,6 +604,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
             )
             os.close(slave)
             p_cp.stdin.close()
+            p_cp.stdin = None
             cbuf = b""
             csent = False
             t_cp = time.time() + 2.5
@@ -632,6 +637,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
             )
             os.close(slave)
             p_ck.stdin.close()
+            p_ck.stdin = None
             drain_pty(master, 0.40)
             safe_write(master, k_key)
             drain_pty(master, 0.25)
@@ -665,6 +671,7 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
         )
         os.close(slave)
         p_sel.stdin.close()
+        p_sel.stdin = None
         drain_pty(master, 0.45)
         safe_write(master, b"\r")
         drain_pty(master, 0.25)
