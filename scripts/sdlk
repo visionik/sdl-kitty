@@ -1620,16 +1620,101 @@ last_recent_rom() {
 }
 
 cmd_mame() {
-  # Strip --hud / --hud=SPEC / --last from args before forwarding to mame
-  local clean_args=() use_last=0 _a
+  # Strip sdlk-owned flags before forwarding remaining args to mame
+  local clean_args=() use_last=0 list_mode="" json_out=0 _a
   for _a in "$@"; do
     case "$_a" in
       --hud)      export SDL_KITTY_HUD="1" ;;
       --hud=*)    export SDL_KITTY_HUD="${_a#--hud=}" ;;
       --last|-)   use_last=1 ;;
+      --list|-l)  list_mode="all" ;;
+      --recent)   list_mode="recent" ;;
+      --json)     json_out=1; [ -z "$list_mode" ] && list_mode="all" ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk mame [--hud[=SPEC]] [--last | <game> [mame-args...]]
+       sdlk mame --list [--json]
+       sdlk mame --recent [--json]
+
+Launch MAME inside your Kitty-capable terminal (-video soft -window),
+auto-wiring ROM paths, Z/X/C terminal-friendly controls, F1 overlay help,
+F10 PNG capture, and F12 live performance HUD.
+
+Options:
+  --hud[=SPEC]    Show live performance HUD at launch
+  --last, -       Re-launch the most recently played arcade game
+  --list, -l      List all locally installed playable ROMs
+  --recent        List recently played arcade games (MRU order)
+  --json          Emit --list / --recent output as machine-readable JSON
+EOF
+        return 0
+        ;;
       *)          clean_args+=("$_a") ;;
     esac
   done
+
+  if [ -n "$list_mode" ]; then
+    _rom_init_index
+    _rom_init_snap_dirs
+    local recent_set="|" recent_ids=() rr
+    if [ -r "$RECENT_ROMS_FILE" ]; then
+      while IFS= read -r rr || [ -n "$rr" ]; do
+        [ -n "$rr" ] || continue
+        recent_ids+=("$rr")
+        recent_set="${recent_set}${rr}|"
+      done < "$RECENT_ROMS_FILE"
+    fi
+
+    local target_ids=() r
+    if [ "$list_mode" = "recent" ]; then
+      target_ids=(${recent_ids[@]+"${recent_ids[@]}"})
+    else
+      while IFS= read -r r; do
+        [ -n "$r" ] && target_ids+=("$r")
+      done < <(installed_roms)
+    fi
+
+    if [ "$json_out" -eq 1 ]; then
+      printf '{"mode":%s,"count":%d,"roms":[' "$(json_str "$list_mode")" "${#target_ids[@]}"
+      local first=1 is_rec
+      for r in ${target_ids[@]+"${target_ids[@]}"}; do
+        rom_lookup_vars "$r"
+        rom_lookup_snap "$r" || true
+        is_rec="false"
+        case "$recent_set" in *"|${r}|"*) is_rec="true" ;; esac
+        [ "$first" -eq 0 ] && printf ','
+        first=0
+        printf '{"id":%s,"title":%s,"meta":%s,"snap":%s,"recent":%s}' \
+          "$(json_str "$r")" "$(json_str "$_ROM_TITLE")" "$(json_str "$_ROM_META")" \
+          "$(json_str "$_ROM_SNAP")" "$is_rec"
+      done
+      printf ']}\n'
+      return 0
+    fi
+
+    if [ "${#target_ids[@]}" -eq 0 ]; then
+      if [ "$list_mode" = "recent" ]; then
+        info "No recently played MAME games yet."
+      else
+        info "No installed ROMs found (run 'sdlk mame-roms' or 'sdlk config set rompath <dir>')."
+      fi
+      return 0
+    fi
+    if [ "$list_mode" = "recent" ]; then
+      printf '%sRecently played MAME games:%s\n' "$C_BOLD" "$C_RESET"
+    else
+      printf '%sInstalled MAME ROMs (%d):%s\n' "$C_BOLD" "${#target_ids[@]}" "$C_RESET"
+    fi
+    for r in "${target_ids[@]}"; do
+      rom_lookup_vars "$r"
+      rom_lookup_snap "$r" || true
+      local snap_mark=""
+      [ -n "$_ROM_SNAP" ] && snap_mark=" ${C_GREEN}[snap]${C_RESET}"
+      printf '  %-12s %-30s %s%s\n' "$r" "$_ROM_TITLE" "${C_DIM}${_ROM_META}${C_RESET}" "$snap_mark"
+    done
+    return 0
+  fi
+
   if [ "$use_last" -eq 1 ]; then
     local last_rom=""
     if ! last_rom="$(last_recent_rom)"; then
