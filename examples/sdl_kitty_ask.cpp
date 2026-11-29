@@ -2086,8 +2086,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
     float anim_tab_x = -1.0f;
     float anim_tab_w = 0.0f;
     float anim_focus_y = -1.0f;
-    int prev_preview_idx = -1;
-    Uint64 preview_changed_ms = SDL_GetTicks();
+    int prev_preview_idx = focus_global;
+    Uint64 preview_changed_ms = 0;
     Uint64 last_tick_ms = SDL_GetTicks();
 
     PreviewCache previews(renderer);
@@ -3072,7 +3072,8 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         if (done) break;
         if (settle_frames > 0) --settle_frames;
-        const bool preview_fading = (SDL_GetTicks() - preview_changed_ms) < 200;
+        const bool preview_fading = show_preview && (preview_changed_ms > 0) &&
+                                    ((SDL_GetTicks() - preview_changed_ms) < 200);
         const bool ask_animating = any_animating || preview_fading || toast_visible || search_open ||
                                    ensure_focus_visible || (settle_frames > 0);
         if (ask_animating) {
@@ -3150,6 +3151,7 @@ int main(int argc, char **argv)
             theme_name = env_theme;
         }
     }
+    cfg.theme = theme_name;
     const AskTheme theme = resolve_theme(theme_name);
     ImGuiStyle &style = ImGui::GetStyle();
     apply_base_style(style, theme);
@@ -3192,8 +3194,8 @@ int main(int argc, char **argv)
     font_size = clampf(font_size, 14.0f, 64.0f);
 
     ImFontConfig fcfg;
-    fcfg.OversampleH = 3;
-    fcfg.OversampleV = 2;
+    fcfg.OversampleH = 2;
+    fcfg.OversampleV = 1;
     fcfg.PixelSnapH = true;
     ImFont *font = nullptr;
     const char *custom_font = std::getenv("SDL_KITTY_ASK_FONT");
