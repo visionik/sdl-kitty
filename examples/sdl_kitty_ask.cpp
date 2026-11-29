@@ -888,6 +888,86 @@ static void draw_glass_frame(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
     dl->AddRect(card_min, card_max, u32(theme.card_border), radius, 0, 1.2f);
 }
 
+static void compute_glass_card_bounds(ImVec2 wp, ImVec2 ws, ImVec2 &card_min, ImVec2 &card_max)
+{
+    const float margin = clampf(std::min(ws.x, ws.y) * 0.022f, 8.0f, 18.0f);
+    card_min = ImVec2(wp.x + margin, wp.y + margin);
+    card_max = ImVec2(wp.x + ws.x - margin, wp.y + ws.y - margin);
+}
+
+/* Bake the static 12-layer glassmorphic backdrop (gradient + 8 ambient glow circles +
+ * 3 elevation shadow layers + card body + specular sheen + border) into an opaque
+ * render-target texture ONCE per (w, h, theme_idx), replacing ~12x full-screen CPU
+ * alpha-blended software triangle overdraw with a single opaque memcpy blit! */
+class GlassFrameCache {
+public:
+    ~GlassFrameCache() { reset(); }
+    void reset() {
+        if (tex_) {
+            SDL_DestroyTexture(tex_);
+            tex_ = nullptr;
+        }
+        w_ = 0;
+        h_ = 0;
+        theme_idx_ = -1;
+    }
+
+    bool blit(SDL_Renderer *renderer, const AskTheme &theme, int theme_idx, int w, int h) {
+        if (w <= 0 || h <= 0) return false;
+        if (!tex_ || w_ != w || h_ != h || theme_idx_ != theme_idx) {
+            if (!tex_ || w_ != w || h_ != h) {
+                if (tex_) SDL_DestroyTexture(tex_);
+                tex_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                         SDL_TEXTUREACCESS_TARGET, w, h);
+                if (!tex_) {
+                    w_ = h_ = 0;
+                    theme_idx_ = -1;
+                    return false;
+                }
+                SDL_SetTextureBlendMode(tex_, SDL_BLENDMODE_NONE);
+            }
+            ImDrawList bg_dl(ImGui::GetDrawListSharedData());
+            bg_dl._ResetForNewFrame();
+            bg_dl.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2((float)w, (float)h), false);
+            bg_dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+            ImVec2 cmin, cmax;
+            draw_glass_frame(&bg_dl, ImVec2(0.0f, 0.0f), ImVec2((float)w, (float)h),
+                             theme, cmin, cmax);
+
+            ImDrawData dd;
+            dd.Valid = true;
+            dd.CmdLists.push_back(&bg_dl);
+            dd.CmdListsCount = 1;
+            dd.TotalIdxCount = bg_dl.IdxBuffer.Size;
+            dd.TotalVtxCount = bg_dl.VtxBuffer.Size;
+            dd.DisplayPos = ImVec2(0.0f, 0.0f);
+            dd.DisplaySize = ImVec2((float)w, (float)h);
+            dd.FramebufferScale = ImVec2(1.0f, 1.0f);
+            dd.Textures = &ImGui::GetPlatformIO().Textures;
+
+            if (!SDL_SetRenderTarget(renderer, tex_)) {
+                reset();
+                return false;
+            }
+            SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
+            SDL_RenderClear(renderer);
+            ImGui_ImplSDLRenderer3_RenderDrawData(&dd, renderer);
+            SDL_SetRenderTarget(renderer, nullptr);
+
+            w_ = w;
+            h_ = h;
+            theme_idx_ = theme_idx;
+        }
+        return SDL_RenderTexture(renderer, tex_, nullptr, nullptr);
+    }
+
+private:
+    SDL_Texture *tex_ = nullptr;
+    int w_ = 0;
+    int h_ = 0;
+    int theme_idx_ = -1;
+};
+
 /* Tactile macOS/Raycast keycap pill */
 static float draw_keycap(ImDrawList *dl, ImFont *font, float font_sz,
                          ImVec2 pos, const char *label, const AskTheme &theme,
@@ -1521,6 +1601,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     int theme_idx = theme_index_for_name(cfg.theme);
     Uint64 theme_toast_ms = 0;
     bool theme_toast_saved = false;
+    GlassFrameCache glass_cache;
     int feed_fd = open(cfg.feed_path.c_str(), O_RDONLY | O_NONBLOCK);
     if (feed_fd < 0) {
         std::fprintf(stderr, "failed to open --feed %s: %s\n",
@@ -1809,7 +1890,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 cmin, cmax;
-        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+        compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
@@ -2088,8 +2169,12 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         ImGui::End();
 
         ImGui::Render();
-        SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
-        SDL_RenderClear(renderer);
+        int cur_w = 0, cur_h = 0;
+        SDL_GetCurrentRenderOutputSize(renderer, &cur_w, &cur_h);
+        if (!glass_cache.blit(renderer, theme, theme_idx, cur_w, cur_h)) {
+            SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
+            SDL_RenderClear(renderer);
+        }
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
 
@@ -2141,6 +2226,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
     int theme_idx = theme_index_for_name(cfg.theme);
     Uint64 theme_toast_ms = 0;
     bool theme_toast_saved = false;
+    GlassFrameCache glass_cache;
     const int nopt = (int)cfg.options.size();
     const int ntabs = (int)cfg.tabs.size();
     const bool use_tabs = (ntabs > 1);
@@ -2452,7 +2538,7 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 cmin, cmax;
-        draw_glass_frame(dl, vp->WorkPos, vp->WorkSize, theme, cmin, cmax);
+        compute_glass_card_bounds(vp->WorkPos, vp->WorkSize, cmin, cmax);
 
         const float cw = cmax.x - cmin.x;
         const float ch = cmax.y - cmin.y;
@@ -3172,8 +3258,12 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui::End();
 
         ImGui::Render();
-        SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
-        SDL_RenderClear(renderer);
+        int cur_w = 0, cur_h = 0;
+        SDL_GetCurrentRenderOutputSize(renderer, &cur_w, &cur_h);
+        if (!glass_cache.blit(renderer, theme, theme_idx, cur_w, cur_h)) {
+            SDL_SetRenderDrawColorFloat(renderer, theme.bg_bot.x, theme.bg_bot.y, theme.bg_bot.z, 1.0f);
+            SDL_RenderClear(renderer);
+        }
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
 
