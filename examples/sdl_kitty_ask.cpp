@@ -114,6 +114,7 @@ struct AskTab {
 struct AskConfig {
     bool multi = false;
     bool progress = false;
+    bool indeterminate = false;
     bool wait_on_done = false;
     bool force_preview = false;
     bool start_filter = false;
@@ -1118,6 +1119,67 @@ static void draw_liquid_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float frac,
     }
 }
 
+/* Luminous sliding comet pill for indeterminate progress (zero-percentage streaming jobs) */
+static void draw_comet_bar(ImDrawList *dl, ImVec2 p0, ImVec2 p1,
+                           ImVec4 col_l, ImVec4 col_r, const AskTheme &theme,
+                           float now_sec)
+{
+    const float w = p1.x - p0.x;
+    const float h = p1.y - p0.y;
+    if (w <= 2.0f || h <= 2.0f) {
+        return;
+    }
+    const float r = h * 0.5f;
+    const float cy = (p0.y + p1.y) * 0.5f;
+
+    /* Recessed glass track */
+    dl->AddRectFilled(p0, p1, u32(theme.well_bg), r);
+    dl->AddRect(p0, p1, u32(with_alpha(theme.border, 0.85f)), r, 0, 1.0f);
+
+    const float comet_w = clampf(w * 0.28f, std::min(w * 0.5f, h * 2.4f), std::min(w * 0.7f, 220.0f));
+    const float travel = std::max(0.0f, w - comet_w);
+    const float ang = now_sec * 2.4f;
+    const float u = 0.5f - 0.5f * std::cos(ang);
+    const bool moving_right = (std::sin(ang) >= 0.0f);
+
+    const float cx0 = p0.x + u * travel;
+    const float cx1 = cx0 + comet_w;
+    const float fr = std::min(r, comet_w * 0.5f);
+    const float mid_x0 = cx0 + fr;
+    const float mid_x1 = cx1 - fr;
+
+    const ImVec4 c_left  = moving_right ? col_l : col_r;
+    const ImVec4 c_right = moving_right ? col_r : col_l;
+
+    /* Soft trailing ambient glow clipped to track interior */
+    dl->PushClipRect(ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p1.y - 1.0f), true);
+    const float glow_pad = std::max(28.0f, comet_w * 0.24f);
+    dl->AddRectFilledMultiColor(ImVec2(cx0 - glow_pad, p0.y), ImVec2(cx0, p1.y),
+                                u32(with_alpha(c_left, 0.0f)),  u32(with_alpha(c_left, 0.30f)),
+                                u32(with_alpha(c_left, 0.30f)), u32(with_alpha(c_left, 0.0f)));
+    dl->AddRectFilledMultiColor(ImVec2(cx1, p0.y), ImVec2(cx1 + glow_pad, p1.y),
+                                u32(with_alpha(c_right, 0.30f)), u32(with_alpha(c_right, 0.0f)),
+                                u32(with_alpha(c_right, 0.0f)),  u32(with_alpha(c_right, 0.30f)));
+    dl->PopClipRect();
+
+    /* Anti-aliased pill caps + gradient core + top gloss sheen */
+    dl->AddCircleFilled(ImVec2(mid_x0, cy), fr, u32(c_left), 32);
+    dl->AddCircleFilled(ImVec2(mid_x1, cy), fr, u32(c_right), 32);
+    if (mid_x1 > mid_x0) {
+        dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y), ImVec2(mid_x1, p1.y),
+                                    u32(c_left), u32(c_right), u32(c_right), u32(c_left));
+        dl->AddRectFilledMultiColor(ImVec2(mid_x0, p0.y + 1.0f), ImVec2(mid_x1, cy),
+                                    IM_COL32(255, 255, 255, 48), IM_COL32(255, 255, 255, 48),
+                                    IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+    }
+
+    /* Specular tip at the leading edge of travel */
+    const ImVec2 tip(moving_right ? (cx1 - fr * 0.55f) : (cx0 + fr * 0.55f), cy);
+    const ImVec4 tip_col = moving_right ? c_right : c_left;
+    dl->AddCircleFilled(tip, r * 1.40f, u32(with_alpha(tip_col, 0.24f)), 24);
+    dl->AddCircleFilled(tip, r * 0.72f, IM_COL32(255, 255, 255, 145), 20);
+}
+
 /* Smooth area-filled throughput / velocity sparkline (inspired by SDL_kittyhud.c) */
 static void draw_sparkline_panel(ImDrawList *dl, ImFont *font, float base_sz,
                                  ImVec2 p0, ImVec2 p1,
@@ -1435,7 +1497,7 @@ static void usage(const char *argv0)
                  "Usage:\n"
                  "  %s [--multi|-m] [--out FILE] [--subtitle TEXT] [--preview]\n"
                  "     [--font-size PX] [--theme NAME] \"Question\" [--tab \"Name\"] \"Opt[|Sub[|img.png]]\" ...\n"
-                 "  %s --progress --feed FILE [--wait] [--auto-close MS] [--subtitle TEXT]\n"
+                 "  %s --progress --feed FILE [--indeterminate] [--wait] [--auto-close MS] [--subtitle TEXT]\n"
                  "     [--font-size PX] [--theme NAME] \"Title\"\n"
                  "  With --out FILE: up to %d options across any number of --tab groups;\n"
                  "    writes 0-based indices (one per line) to FILE, exits 0 (OK) or %d (cancel).\n"
@@ -1458,6 +1520,8 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             cfg->multi = true;
         } else if (std::strcmp(a, "--progress") == 0) {
             cfg->progress = true;
+        } else if (std::strcmp(a, "--indeterminate") == 0) {
+            cfg->indeterminate = true;
         } else if (std::strcmp(a, "--wait") == 0) {
             cfg->wait_on_done = true;
         } else if (std::strcmp(a, "--preview") == 0) {
@@ -1649,6 +1713,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     std::string title = sanitize_display_text(cfg.question);
     std::string subtitle = sanitize_display_text(cfg.subtitle);
     std::string status = "Starting...";
+    bool indeterminate = cfg.indeterminate;
     float pct = 0.0f;
     float display_pct = 0.0f;
     bool sub_active = false;
@@ -1656,6 +1721,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     float display_sub_pct = 0.0f;
     std::string sub_label;
     std::vector<ParsedLog> logs;
+    Uint64 total_log_events = 0;
     bool scroll_bottom = false;
     bool finished = false;
     bool had_error = false;
@@ -1671,6 +1737,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
     std::string rate_unit = "%/s";
     float ewma_rate = 0.0f;
     float last_sample_pct = 0.0f;
+    Uint64 last_sample_logs = 0;
     Uint64 last_sample_ms = start_ms;
 
     auto push_spark = [&](float v) {
@@ -1713,10 +1780,16 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         const Uint64 now_ms = SDL_GetTicks();
         if (s.rfind("log ", 0) == 0) {
             logs.push_back(classify_log(s.substr(4), theme, now_ms));
+            ++total_log_events;
             if (logs.size() > 500) {
                 logs.erase(logs.begin());
             }
             scroll_bottom = true;
+        } else if (s == "indeterminate" || s.rfind("indeterminate ", 0) == 0) {
+            indeterminate = true;
+            if (s.size() > 14) {
+                status = sanitize_display_text(s.substr(14));
+            }
         } else if (s.rfind("title ", 0) == 0) {
             title = sanitize_display_text(s.substr(6));
         } else if (s.rfind("subtitle ", 0) == 0) {
@@ -1761,6 +1834,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                 }
             }
         } else if (s == "done" || s.rfind("done ", 0) == 0) {
+            indeterminate = false;
             pct = 1.0f;
             sub_active = false;
             status = (s.size() > 5) ? sanitize_display_text(s.substr(5)) : "Done";
@@ -1769,6 +1843,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                 finished_at_ms = now_ms;
             }
         } else if (s == "error" || s.rfind("error ", 0) == 0) {
+            indeterminate = false;
             sub_active = false;
             had_error = true;
             status = (s.size() > 6) ? sanitize_display_text(s.substr(6)) : "Failed";
@@ -1780,6 +1855,16 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             char *endp = nullptr;
             const float v = std::strtof(s.c_str(), &endp);
             if (endp != s.c_str()) {
+                if (indeterminate) {
+                    /* Seamless handoff from comet mode to determinate percentage */
+                    indeterminate = false;
+                    if (!explicit_rate) {
+                        spark_head = 0;
+                        spark_count = 0;
+                        ewma_rate = 0.0f;
+                        last_sample_pct = 0.0f;
+                    }
+                }
                 pct = clampf(v / 100.0f, 0.0f, 1.0f);
                 while (*endp == ' ') ++endp;
                 if (*endp) {
@@ -1888,15 +1973,21 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         display_sub_pct += (sub_pct - display_sub_pct) * (1.0f - std::exp(-16.0f * dt));
         if (std::fabs(sub_pct - display_sub_pct) < 0.0025f) display_sub_pct = sub_pct;
 
-        /* Sample automatic progress velocity every ~160ms when running without explicit rate */
+        /* Sample automatic velocity (%/s, or events/s while indeterminate) every ~160ms */
         if (!explicit_rate && !finished && (now_ms - last_sample_ms) >= 160) {
             const float dsec = (float)(now_ms - last_sample_ms) * 0.001f;
-            /* Combine main bar progress + sub-bar delta so downloads visibly pulse */
-            const float cur_eff = pct + (sub_active ? sub_pct * 0.08f : 0.0f);
-            float vel = (cur_eff - last_sample_pct) * 100.0f / std::max(0.05f, dsec);
-            if (vel < 0.0f) vel = ewma_rate * 0.6f;
-            push_spark(vel);
-            last_sample_pct = cur_eff;
+            if (indeterminate) {
+                const float ev_rate = (float)(total_log_events - last_sample_logs) / std::max(0.05f, dsec);
+                push_spark(ev_rate);
+                last_sample_logs = total_log_events;
+            } else {
+                /* Combine main bar progress + sub-bar delta so downloads visibly pulse */
+                const float cur_eff = pct + (sub_active ? sub_pct * 0.08f : 0.0f);
+                float vel = (cur_eff - last_sample_pct) * 100.0f / std::max(0.05f, dsec);
+                if (vel < 0.0f) vel = ewma_rate * 0.6f;
+                push_spark(vel);
+                last_sample_pct = cur_eff;
+            }
             last_sample_ms = now_ms;
         }
 
@@ -1966,7 +2057,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         draw_pill_badge(dl, font, badge_sz, ImVec2(right_x, y + (title_sz - badge_sz * 1.48f) * 0.5f),
                         el_pill, theme.surface, theme.border, theme.text_muted);
 
-        if (!finished && pct > 0.02f && pct < 0.995f && elapsed_s > 0.6) {
+        if (!finished && !indeterminate && pct > 0.02f && pct < 0.995f && elapsed_s > 0.6) {
             const double eta_s = elapsed_s * ((1.0 - (double)pct) / (double)pct);
             char eta_t[32], eta_pill[48];
             format_mmss(eta_t, sizeof(eta_t), eta_s);
@@ -2031,11 +2122,17 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         const float bx0 = m0.x + box_pad_x;
         const float bx1 = m1.x - box_pad_x;
 
-        /* Primary bar header row: Status on left, crisp tabular % on right (NEVER clipped!) */
+        /* Primary bar header row: Status on left, crisp tabular % (or "Live" comet badge) on right */
         char pct_buf[24];
-        std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", (int)std::lroundf(display_pct * 100.0f));
+        if (indeterminate && !finished) {
+            std::snprintf(pct_buf, sizeof(pct_buf), "Live");
+        } else {
+            std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", (int)std::lroundf(display_pct * 100.0f));
+        }
         const ImVec2 pct_tsz = font->CalcTextSizeA(pct_sz, FLT_MAX, 0.0f, pct_buf);
-        const ImVec4 pct_col = had_error ? theme.err : (finished ? theme.ok : theme.heading);
+        const ImVec4 pct_col = had_error ? theme.err
+                                         : (finished ? theme.ok
+                                                     : (indeterminate ? theme.accent2 : theme.heading));
         dl->AddText(font, pct_sz, ImVec2(bx1 - pct_tsz.x, by), u32(pct_col), pct_buf);
 
         const float st_max_w = std::max(40.0f, (bx1 - pct_tsz.x - 14.0f) - bx0);
@@ -2044,12 +2141,17 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                            st_max_w, u32(theme.text), status);
         by += pct_sz + 10.0f;
 
-        /* Liquid-gradient primary bar */
+        /* Liquid-gradient primary bar (or luminous sliding comet while indeterminate) */
         const ImVec4 c_l = had_error ? theme.err : (finished ? theme.ok : theme.accent);
         const ImVec4 c_r = had_error ? lerp_col(theme.err, theme.warn, 0.35f)
                                      : (finished ? theme.accent2 : theme.accent2);
-        draw_liquid_bar(dl, ImVec2(bx0, by), ImVec2(bx1, by + bar_h),
-                        display_pct, c_l, c_r, theme, now_sec, !finished);
+        if (indeterminate && !finished) {
+            draw_comet_bar(dl, ImVec2(bx0, by), ImVec2(bx1, by + bar_h),
+                           c_l, c_r, theme, now_sec);
+        } else {
+            draw_liquid_bar(dl, ImVec2(bx0, by), ImVec2(bx1, by + bar_h),
+                            display_pct, c_l, c_r, theme, now_sec, !finished);
+        }
         by += bar_h;
 
         /* Optional secondary bar (clean label left, tabular %/size right — zero overlap!) */
@@ -2080,8 +2182,13 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
         /* Live throughput sparkline card right beside the progress box */
         if (show_spark) {
             char m_buf[48];
+            const char *spark_lbl = "VELOCITY";
             if (explicit_rate) {
                 std::snprintf(m_buf, sizeof(m_buf), "%.1f %s", ewma_rate, rate_unit.c_str());
+                spark_lbl = "THROUGHPUT";
+            } else if (indeterminate && !finished) {
+                std::snprintf(m_buf, sizeof(m_buf), "%.1f /s", ewma_rate);
+                spark_lbl = "ACTIVITY";
             } else {
                 std::snprintf(m_buf, sizeof(m_buf), "%.1f %%/s", ewma_rate);
             }
@@ -2089,8 +2196,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
                                  ImVec2(m1.x + gap_x, block_top),
                                  ImVec2(ix1, block_top + main_block_h),
                                  spark_ring, spark_head, spark_count,
-                                 explicit_rate ? "THROUGHPUT" : "VELOCITY",
-                                 m_buf, theme);
+                                 spark_lbl, m_buf, theme);
         }
 
         y = block_top + main_block_h + 14.0f;
@@ -2111,7 +2217,7 @@ static int run_progress_mode(const AskConfig &cfg, const AskTheme &initial_theme
             dl->AddText(font, hdr_sz, ImVec2(l0.x + 14.0f, l0.y + 8.0f),
                         u32(theme.text_muted), "ACTIVITY");
             char cnt_buf[32];
-            std::snprintf(cnt_buf, sizeof(cnt_buf), "%zu events", logs.size());
+            std::snprintf(cnt_buf, sizeof(cnt_buf), "%llu events", (unsigned long long)total_log_events);
             const ImVec2 csz = font->CalcTextSizeA(hdr_sz, FLT_MAX, 0.0f, cnt_buf);
             dl->AddText(font, hdr_sz, ImVec2(l1.x - 14.0f - csz.x, l0.y + 8.0f),
                         u32(with_alpha(theme.text_muted, 0.75f)), cnt_buf);
