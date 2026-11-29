@@ -73,8 +73,248 @@ static bool is_code_ext(const std::string &ext)
     return ext == "c" || ext == "cc" || ext == "cpp" || ext == "cxx" || ext == "h" ||
            ext == "hpp" || ext == "py" || ext == "sh" || ext == "zsh" || ext == "bash" ||
            ext == "js" || ext == "ts" || ext == "tsx" || ext == "jsx" || ext == "rs" ||
-           ext == "go" || ext == "md" || ext == "json" || ext == "toml" || ext == "yaml" ||
+           ext == "go" || ext == "swift" || ext == "rb" || ext == "sql" ||
+           ext == "md" || ext == "json" || ext == "toml" || ext == "yaml" ||
            ext == "yml" || ext == "cmake" || ext == "lua" || ext == "css" || ext == "html";
+}
+
+/* -------------------------------------------------------------------------
+ * Zero-Dependency Multi-Language Syntax Highlighter & Rich Markdown Inline
+ * ------------------------------------------------------------------------- */
+
+static bool is_ident_start(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool is_ident_char(char c)
+{
+    return is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+static bool is_syntax_keyword(const char *s, size_t len)
+{
+    static const char *const kWords[] = {
+        "if", "else", "elif", "for", "while", "do", "done", "then", "fi", "esac",
+        "switch", "case", "default", "break", "continue", "return", "yield",
+        "func", "function", "fn", "def", "class", "struct", "enum", "union",
+        "trait", "impl", "interface", "protocol", "extension", "type", "typedef",
+        "const", "constexpr", "let", "var", "mut", "static", "inline", "extern",
+        "pub", "public", "private", "protected", "internal", "local", "export",
+        "import", "from", "as", "package", "module", "namespace", "using",
+        "template", "typename", "auto", "void", "bool", "int", "float", "double",
+        "char", "size_t", "uint8_t", "uint32_t", "uint64_t", "int32_t", "int64_t",
+        "true", "false", "null", "nullptr", "nil", "None", "True", "False",
+        "self", "Self", "this", "super", "new", "delete", "sizeof", "match",
+        "async", "await", "try", "catch", "throw", "throws", "defer", "guard",
+        "in", "not", "and", "or", "is", "lambda", "with", "pass", "raise",
+        "SELECT", "FROM", "WHERE", "JOIN", "ORDER", "GROUP", "BY", "LIMIT",
+        "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE", "VALUES", "AND", "OR"
+    };
+    for (const char *kw : kWords) {
+        if (std::strlen(kw) == len && std::memcmp(s, kw, len) == 0) return true;
+    }
+    return false;
+}
+
+static void draw_syntax_line(ImDrawList *dl, ImFont *font, float sz,
+                             ImVec2 pos, float max_w,
+                             const std::string &line, const AskTheme &theme)
+{
+    if (line.empty() || max_w <= 8.0f) return;
+    const float x_limit = pos.x + max_w;
+    float x = pos.x;
+    const char *p = line.c_str();
+    const size_t n = line.size();
+
+    auto emit = [&](const char *seg, size_t len, ImVec4 col) -> bool {
+        if (len == 0 || x >= x_limit) return false;
+        const ImVec2 tsz = font->CalcTextSizeA(sz, FLT_MAX, 0.0f, seg, seg + len);
+        if (x + tsz.x <= x_limit) {
+            dl->AddText(font, sz, ImVec2(x, pos.y), u32(col), seg, seg + len);
+            x += tsz.x;
+            return true;
+        }
+        /* Clip last segment gracefully with ellipsis */
+        draw_text_ellipsis(dl, font, sz, ImVec2(x, pos.y), std::max(0.0f, x_limit - x),
+                           u32(col), std::string(seg, len));
+        x = x_limit;
+        return false;
+    };
+
+    const ImVec4 c_base = with_alpha(theme.text, 0.90f);
+    const ImVec4 c_kw   = theme.accent;
+    const ImVec4 c_str  = theme.ok;
+    const ImVec4 c_num  = theme.warn;
+    const ImVec4 c_type = theme.accent2;
+    const ImVec4 c_cmt  = theme.text_muted;
+
+    size_t i = 0;
+    while (i < n && x < x_limit) {
+        const char ch = p[i];
+
+        /* Line comments: // or # (non-preprocessor) or -- */
+        if ((ch == '/' && i + 1 < n && p[i + 1] == '/') ||
+            (ch == '-' && i + 2 < n && p[i + 1] == '-' && p[i + 2] == ' ')) {
+            emit(p + i, n - i, c_cmt);
+            break;
+        }
+        if (ch == '#') {
+            /* Preprocessor (#include, #define, #if, #pragma) vs comment */
+            size_t j = i + 1;
+            while (j < n && (p[j] == ' ' || p[j] == '\t')) ++j;
+            size_t k = j;
+            while (k < n && is_ident_char(p[k])) ++k;
+            const size_t wl = k - j;
+            const bool is_pp = (wl > 0) && (
+                (wl == 7 && std::memcmp(p + j, "include", 7) == 0) ||
+                (wl == 6 && std::memcmp(p + j, "define", 6) == 0) ||
+                (wl == 5 && std::memcmp(p + j, "ifdef", 5) == 0) ||
+                (wl == 6 && std::memcmp(p + j, "ifndef", 6) == 0) ||
+                (wl == 5 && std::memcmp(p + j, "endif", 5) == 0) ||
+                (wl == 6 && std::memcmp(p + j, "pragma", 6) == 0) ||
+                (wl == 2 && std::memcmp(p + j, "if", 2) == 0) ||
+                (wl == 4 && std::memcmp(p + j, "else", 4) == 0) ||
+                (wl == 4 && std::memcmp(p + j, "elif", 4) == 0));
+            if (is_pp) {
+                emit(p + i, k - i, c_kw);
+                i = k;
+                continue;
+            }
+            emit(p + i, n - i, c_cmt);
+            break;
+        }
+        /* Inline block comment */
+        if (ch == '/' && i + 1 < n && p[i + 1] == '*') {
+            size_t j = i + 2;
+            while (j + 1 < n && !(p[j] == '*' && p[j + 1] == '/')) ++j;
+            j = (j + 1 < n) ? (j + 2) : n;
+            emit(p + i, j - i, c_cmt);
+            i = j;
+            continue;
+        }
+        /* Strings: "...", '...', `...` */
+        if (ch == '"' || ch == '\'' || ch == '`') {
+            size_t j = i + 1;
+            while (j < n && p[j] != ch) {
+                if (p[j] == '\\' && j + 1 < n) j += 2;
+                else ++j;
+            }
+            if (j < n) ++j;
+            emit(p + i, j - i, c_str);
+            i = j;
+            continue;
+        }
+        /* Decorators / attributes: @foo */
+        if (ch == '@' && i + 1 < n && is_ident_start(p[i + 1])) {
+            size_t j = i + 2;
+            while (j < n && is_ident_char(p[j])) ++j;
+            emit(p + i, j - i, c_type);
+            i = j;
+            continue;
+        }
+        /* Numbers */
+        if ((ch >= '0' && ch <= '9') && (i == 0 || !is_ident_char(p[i - 1]))) {
+            size_t j = i + 1;
+            while (j < n && (std::isalnum((unsigned char)p[j]) || p[j] == '.' || p[j] == '_')) ++j;
+            emit(p + i, j - i, c_num);
+            i = j;
+            continue;
+        }
+        /* Identifiers: keyword / UpperCamelType / function( */
+        if (is_ident_start(ch)) {
+            size_t j = i + 1;
+            while (j < n && is_ident_char(p[j])) ++j;
+            const size_t len = j - i;
+            ImVec4 col = c_base;
+            if (is_syntax_keyword(p + i, len)) {
+                col = c_kw;
+            } else if ((j < n && p[j] == '(') || (ch >= 'A' && ch <= 'Z' && len > 1)) {
+                col = c_type;
+            }
+            emit(p + i, len, col);
+            i = j;
+            continue;
+        }
+        /* Punctuation / whitespace run */
+        size_t j = i + 1;
+        while (j < n) {
+            const char c2 = p[j];
+            if (is_ident_start(c2) || (c2 >= '0' && c2 <= '9') ||
+                c2 == '"' || c2 == '\'' || c2 == '`' || c2 == '#' ||
+                c2 == '@' || c2 == '/' || c2 == '-') break;
+            ++j;
+        }
+        emit(p + i, j - i, c_base);
+        i = j;
+    }
+}
+
+/* Rich inline Markdown text renderer supporting `code` pills and **bold** spans */
+static void draw_markdown_inline(ImDrawList *dl, ImFont *font, float sz,
+                                 ImVec2 pos, float max_w,
+                                 const std::string &text, const AskTheme &theme,
+                                 ImVec4 base_col)
+{
+    if (text.empty() || max_w <= 8.0f) return;
+    const float x_limit = pos.x + max_w;
+    float x = pos.x;
+    const size_t n = text.size();
+    size_t i = 0;
+
+    auto emit_plain = [&](const std::string &s, ImVec4 col) {
+        if (s.empty() || x >= x_limit) return;
+        const ImVec2 tsz = font->CalcTextSizeA(sz, FLT_MAX, 0.0f, s.c_str());
+        if (x + tsz.x <= x_limit) {
+            dl->AddText(font, sz, ImVec2(x, pos.y), u32(col), s.c_str());
+            x += tsz.x;
+        } else {
+            draw_text_ellipsis(dl, font, sz, ImVec2(x, pos.y), std::max(0.0f, x_limit - x), u32(col), s);
+            x = x_limit;
+        }
+    };
+
+    while (i < n && x < x_limit) {
+        /* Inline `code` pill */
+        if (text[i] == '`') {
+            const size_t end = text.find('`', i + 1);
+            if (end != std::string::npos && end > i + 1) {
+                const std::string code = text.substr(i + 1, end - i - 1);
+                const float csz = sz * 0.88f;
+                const ImVec2 tsz = font->CalcTextSizeA(csz, FLT_MAX, 0.0f, code.c_str());
+                const float pw = tsz.x + 12.0f;
+                const float ph = sz * 1.24f;
+                if (x + pw <= x_limit) {
+                    const ImVec2 p0(x, pos.y - (ph - sz) * 0.42f);
+                    const ImVec2 p1(x + pw, p0.y + ph);
+                    dl->AddRectFilled(p0, p1, u32(theme.well_bg), 5.0f);
+                    dl->AddRect(p0, p1, u32(with_alpha(theme.border, 0.90f)), 5.0f, 0, 1.0f);
+                    dl->AddText(font, csz, ImVec2(p0.x + 6.0f, p0.y + (ph - csz) * 0.5f),
+                                u32(theme.accent2), code.c_str());
+                    x += pw + 2.0f;
+                } else {
+                    emit_plain(code, theme.accent2);
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        /* Inline **bold** emphasis */
+        if (i + 1 < n && text[i] == '*' && text[i + 1] == '*') {
+            const size_t end = text.find("**", i + 2);
+            if (end != std::string::npos && end > i + 2) {
+                const std::string bold = text.substr(i + 2, end - i - 2);
+                emit_plain(bold, theme.heading);
+                i = end + 2;
+                continue;
+            }
+        }
+        /* Collect plain run up to next ` or ** */
+        size_t j = i + 1;
+        while (j < n && text[j] != '`' && !(j + 1 < n && text[j] == '*' && text[j + 1] == '*')) ++j;
+        emit_plain(text.substr(i, j - i), base_col);
+        i = j;
+    }
 }
 
 /* Vector file/folder/image/code icons for Retina file browser */
@@ -735,12 +975,17 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                                      ImVec2(st1.x - 6.0f, st1.y - 6.0f), true);
                     for (size_t li = 0; li < preview_lines.size() && (py + code_sz) <= (st1.y - 8.0f); ++li) {
                         const std::string &ln = preview_lines[li];
-                        ImVec4 col = with_alpha(theme.text, 0.88f);
-                        if (fe.is_dir && ln.rfind("[dir] ", 0) == 0) col = theme.warn;
-                        else if (!fe.is_dir && (ln.rfind("#", 0) == 0 || ln.rfind("//", 0) == 0 || ln.rfind("/*", 0) == 0))
-                            col = theme.text_muted;
-                        draw_text_ellipsis(dl, font, code_sz, ImVec2(st0.x + 12.0f, py),
-                                           (st1.x - st0.x) - 24.0f, u32(col), ln);
+                        if (fe.is_dir) {
+                            const ImVec4 col = (ln.rfind("[dir] ", 0) == 0) ? theme.warn : with_alpha(theme.text, 0.88f);
+                            draw_text_ellipsis(dl, font, code_sz, ImVec2(st0.x + 12.0f, py),
+                                               (st1.x - st0.x) - 24.0f, u32(col), ln);
+                        } else if (fe.is_code) {
+                            draw_syntax_line(dl, font, code_sz, ImVec2(st0.x + 12.0f, py),
+                                             (st1.x - st0.x) - 24.0f, ln, theme);
+                        } else {
+                            draw_text_ellipsis(dl, font, code_sz, ImVec2(st0.x + 12.0f, py),
+                                               (st1.x - st0.x) - 24.0f, u32(with_alpha(theme.text, 0.88f)), ln);
+                        }
                         py += lh;
                     }
                     dl->PopClipRect();
@@ -1591,6 +1836,33 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float total_h = (float)lines.size() * ln_h + ln_h;
         ImGui::Dummy(ImVec2(inner_w, total_h));
 
+        /* Click-to-place caret inside editor well */
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            const int clicked_row = std::max(0, std::min((int)lines.size() - 1,
+                                             (int)std::floor((mp.y - orig.y) / ln_h)));
+            cur_row = clicked_row;
+            const std::string &ln = lines[(size_t)cur_row];
+            const float rel_x = mp.x - (orig.x + gutter_w);
+            int best_col = (int)ln.size();
+            if (rel_x <= 0.0f) {
+                best_col = 0;
+            } else {
+                float prev_w = 0.0f;
+                for (size_t ci = 1; ci <= ln.size(); ++ci) {
+                    const float cw_i = font->CalcTextSizeA(ed_sz, FLT_MAX, 0.0f, ln.c_str(), ln.c_str() + ci).x;
+                    if (rel_x < (prev_w + cw_i) * 0.5f) {
+                        best_col = (int)(ci - 1);
+                        break;
+                    }
+                    prev_w = cw_i;
+                }
+            }
+            cur_col = std::max(0, std::min(best_col, (int)ln.size()));
+            ensure_cur_visible = true;
+            settle_frames = 3;
+        }
+
         if (ensure_cur_visible) {
             const float cy = (float)cur_row * ln_h;
             const float sy = ImGui::GetScrollY();
@@ -1751,6 +2023,16 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             pos = (nl < raw.size()) ? (nl + 1) : nl;
         }
         if (lines.empty()) lines.push_back("(empty)");
+    }
+
+    /* Detect unified diff documents so indented `-   code` lines color as deletions */
+    bool is_diff_doc = false;
+    for (size_t i = 0; i < std::min(lines.size(), (size_t)200); ++i) {
+        if (lines[i].rfind("@@ ", 0) == 0 || lines[i].rfind("diff --git ", 0) == 0 ||
+            lines[i].rfind("+++ ", 0) == 0) {
+            is_diff_doc = true;
+            break;
+        }
     }
 
     bool search_open = false;
@@ -1984,17 +2266,22 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 pdl->AddText(font, gsz, ImVec2(orig.x + gutter_w - gts.x - 10.0f, ry + (ln_h - gsz) * 0.5f),
                              u32(with_alpha(theme.text_muted, 0.55f)), lnb);
             }
-            /* Diff & Markdown-aware syntax tinting */
-            ImVec4 col = with_alpha(theme.text, 0.90f);
-            if (ln.rfind("+++", 0) == 0 || ln.rfind("---", 0) == 0) col = theme.heading;
-            else if (ln.rfind("+", 0) == 0) col = theme.ok;
-            else if (ln.rfind("-", 0) == 0) col = theme.err;
-            else if (ln.rfind("@@", 0) == 0) col = theme.accent2;
-            else if (ln.rfind("# ", 0) == 0 || ln.rfind("## ", 0) == 0) col = theme.heading;
-            else if (ln.rfind("//", 0) == 0 || ln.rfind("#", 0) == 0) col = theme.text_muted;
-
-            draw_text_ellipsis(pdl, font, txt_sz, ImVec2(orig.x + gutter_w, ry + (ln_h - txt_sz) * 0.5f),
-                               std::max(40.0f, inner_w - gutter_w - 8.0f), u32(col), ln);
+            /* Diff, Markdown & multi-language syntax coloring */
+            const ImVec2 lpos(orig.x + gutter_w, ry + (ln_h - txt_sz) * 0.5f);
+            const float lmax = std::max(40.0f, inner_w - gutter_w - 8.0f);
+            if (ln.rfind("+++", 0) == 0 || ln.rfind("---", 0) == 0) {
+                draw_text_ellipsis(pdl, font, txt_sz, lpos, lmax, u32(theme.heading), ln);
+            } else if (ln.rfind("+", 0) == 0 && (is_diff_doc || (ln.size() > 1 && ln[1] != ' '))) {
+                draw_text_ellipsis(pdl, font, txt_sz, lpos, lmax, u32(theme.ok), ln);
+            } else if (ln.rfind("-", 0) == 0 && (is_diff_doc || (ln.size() > 1 && ln[1] != ' '))) {
+                draw_text_ellipsis(pdl, font, txt_sz, lpos, lmax, u32(theme.err), ln);
+            } else if (ln.rfind("@@", 0) == 0) {
+                draw_text_ellipsis(pdl, font, txt_sz, lpos, lmax, u32(theme.accent2), ln);
+            } else if (ln.rfind("# ", 0) == 0 || ln.rfind("## ", 0) == 0 || ln.rfind("### ", 0) == 0) {
+                draw_text_ellipsis(pdl, font, txt_sz, lpos, lmax, u32(theme.heading), ln);
+            } else {
+                draw_syntax_line(pdl, font, txt_sz, lpos, lmax, ln, theme);
+            }
         }
         const float psy = ImGui::GetScrollY(), psm = ImGui::GetScrollMaxY();
         ImGui::EndChild();
@@ -2212,13 +2499,11 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
             std::snprintf(lnb, sizeof(lnb), "%2zu", i + 1);
             dl->AddText(font, csz * 0.80f, ImVec2(w0.x + 12.0f, cy + 2.0f),
                         u32(with_alpha(theme.text_muted, 0.52f)), lnb);
-            const ImVec4 col = (lines[i].rfind("#", 0) == 0 || lines[i].rfind("//", 0) == 0)
-                                   ? theme.text_muted : theme.text;
-            draw_text_ellipsis(dl, font, csz, ImVec2(w0.x + 48.0f, cy), (w1.x - w0.x) - 60.0f, u32(col), lines[i]);
+            draw_syntax_line(dl, font, csz, ImVec2(w0.x + 48.0f, cy), (w1.x - w0.x) - 60.0f, lines[i], theme);
             cy += lh;
         }
     } else {
-        /* Markdown Retina card (`gum format`) */
+        /* Rich Markdown Retina card (`gum format`) with inline `code` pills, **bold**, checkboxes & tables */
         float y = cmin.y + pad_y;
         bool in_code = false;
         const float body_sz = clampf(font_size * 0.80f, 14.0f, 22.0f);
@@ -2231,9 +2516,9 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
             }
             if (in_code) {
                 const float csz = body_sz * 0.88f;
-                const float lh = csz * 1.42f;
+                const float lh = csz * 1.44f;
                 dl->AddRectFilled(ImVec2(ix0, y - 2.0f), ImVec2(ix1, y + lh - 1.0f), u32(theme.well_bg), 4.0f);
-                draw_text_ellipsis(dl, font, csz, ImVec2(ix0 + 14.0f, y), iw - 28.0f, u32(theme.accent2), ln);
+                draw_syntax_line(dl, font, csz, ImVec2(ix0 + 14.0f, y), iw - 28.0f, ln, theme);
                 y += lh;
             } else if (ln.rfind("# ", 0) == 0) {
                 const float h1 = body_sz * 1.48f;
@@ -2241,33 +2526,89 @@ static int run_render_mode(const AskConfig &cfg, const AskTheme &theme,
                 draw_text_ellipsis(dl, font, h1, ImVec2(ix0 + 14.0f, y), iw - 14.0f, u32(theme.heading), ln.substr(2));
                 y += h1 + 10.0f;
             } else if (ln.rfind("## ", 0) == 0) {
-                const float h2 = body_sz * 1.24f;
-                draw_text_ellipsis(dl, font, h2, ImVec2(ix0, y), iw, u32(theme.accent2), ln.substr(3));
+                const float h2 = body_sz * 1.22f;
+                draw_markdown_inline(dl, font, h2, ImVec2(ix0, y), iw, ln.substr(3), theme, theme.accent2);
                 y += h2 + 8.0f;
             } else if (ln.rfind("### ", 0) == 0) {
                 const float h3 = body_sz * 1.08f;
-                draw_text_ellipsis(dl, font, h3, ImVec2(ix0, y), iw, u32(theme.heading), ln.substr(4));
+                draw_markdown_inline(dl, font, h3, ImVec2(ix0, y), iw, ln.substr(4), theme, theme.heading);
                 y += h3 + 6.0f;
             } else if (ln.rfind("> ", 0) == 0) {
-                const float lh = body_sz * 1.45f;
+                const float lh = body_sz * 1.48f;
                 dl->AddRectFilled(ImVec2(ix0, y), ImVec2(ix1, y + lh), u32(with_alpha(theme.accent, 0.10f)), 6.0f);
                 dl->AddRectFilled(ImVec2(ix0, y), ImVec2(ix0 + 3.5f, y + lh), u32(theme.accent), 2.0f);
-                draw_text_ellipsis(dl, font, body_sz, ImVec2(ix0 + 14.0f, y + (lh - body_sz) * 0.5f),
-                                   iw - 22.0f, u32(theme.text_muted), ln.substr(2));
+                draw_markdown_inline(dl, font, body_sz, ImVec2(ix0 + 14.0f, y + (lh - body_sz) * 0.5f),
+                                     iw - 22.0f, ln.substr(2), theme, theme.text_muted);
                 y += lh + 4.0f;
-            } else if (ln.rfind("- ", 0) == 0 || ln.rfind("* ", 0) == 0) {
-                const float lh = body_sz * 1.40f;
-                dl->AddCircleFilled(ImVec2(ix0 + 10.0f, y + body_sz * 0.55f), 3.2f, u32(theme.accent2), 12);
-                draw_text_ellipsis(dl, font, body_sz, ImVec2(ix0 + 22.0f, y), iw - 24.0f, u32(theme.text), ln.substr(2));
+            } else if (ln.rfind("- [x] ", 0) == 0 || ln.rfind("- [X] ", 0) == 0 || ln.rfind("- [ ] ", 0) == 0) {
+                const bool checked = (ln[3] == 'x' || ln[3] == 'X');
+                const float lh = body_sz * 1.46f;
+                const float bsz = body_sz * 0.78f;
+                const ImVec2 b0(ix0 + 4.0f, y + (lh - bsz) * 0.5f - 1.0f);
+                const ImVec2 b1(b0.x + bsz, b0.y + bsz);
+                if (checked) {
+                    dl->AddRectFilled(b0, b1, u32(theme.ok), 4.0f);
+                    ImVec2 chk[3] = {
+                        ImVec2(b0.x + bsz * 0.22f, b0.y + bsz * 0.52f),
+                        ImVec2(b0.x + bsz * 0.44f, b0.y + bsz * 0.74f),
+                        ImVec2(b0.x + bsz * 0.80f, b0.y + bsz * 0.28f)
+                    };
+                    dl->AddPolyline(chk, 3, u32(theme.accent_text), ImDrawFlags_None, 2.0f);
+                } else {
+                    dl->AddRectFilled(b0, b1, u32(theme.well_bg), 4.0f);
+                    dl->AddRect(b0, b1, u32(theme.border), 4.0f, 0, 1.4f);
+                }
+                draw_markdown_inline(dl, font, body_sz, ImVec2(b1.x + 10.0f, y + (lh - body_sz) * 0.5f),
+                                     iw - (b1.x - ix0 + 12.0f), ln.substr(6), theme,
+                                     checked ? with_alpha(theme.text, 0.94f) : theme.text_muted);
                 y += lh;
+            } else if (ln.rfind("- ", 0) == 0 || ln.rfind("* ", 0) == 0) {
+                const float lh = body_sz * 1.44f;
+                dl->AddCircleFilled(ImVec2(ix0 + 10.0f, y + lh * 0.50f), 3.2f, u32(theme.accent2), 12);
+                draw_markdown_inline(dl, font, body_sz, ImVec2(ix0 + 22.0f, y + (lh - body_sz) * 0.5f),
+                                     iw - 24.0f, ln.substr(2), theme, theme.text);
+                y += lh;
+            } else if (ln.size() >= 3 && ln.front() == '|' && ln.back() == '|') {
+                /* Markdown table row (`| A | B | C |`), skip separator rows (`|---|---|`) */
+                bool is_sep = true;
+                for (char c : ln) {
+                    if (c != '|' && c != '-' && c != ':' && c != ' ') { is_sep = false; break; }
+                }
+                if (is_sep) continue;
+                std::vector<std::string> cells;
+                size_t cp = 1;
+                while (cp < ln.size()) {
+                    size_t bar = ln.find('|', cp);
+                    if (bar == std::string::npos) break;
+                    std::string cell = ln.substr(cp, bar - cp);
+                    while (!cell.empty() && cell.front() == ' ') cell.erase(cell.begin());
+                    while (!cell.empty() && cell.back() == ' ') cell.pop_back();
+                    cells.push_back(cell);
+                    cp = bar + 1;
+                }
+                if (!cells.empty()) {
+                    const float lh = body_sz * 1.46f;
+                    const bool is_hdr = (i + 1 < lines.size() && lines[i + 1].rfind("|---", 0) == 0);
+                    dl->AddRectFilled(ImVec2(ix0, y), ImVec2(ix1, y + lh),
+                                      u32(is_hdr ? theme.surface : with_alpha(theme.well_bg, 0.72f)), 5.0f);
+                    dl->AddRect(ImVec2(ix0, y), ImVec2(ix1, y + lh), u32(with_alpha(theme.border, 0.55f)), 5.0f, 0, 1.0f);
+                    const float cw_col = iw / (float)cells.size();
+                    for (size_t ci = 0; ci < cells.size(); ++ci) {
+                        draw_markdown_inline(dl, font, body_sz * 0.90f,
+                                             ImVec2(ix0 + (float)ci * cw_col + 10.0f, y + (lh - body_sz * 0.90f) * 0.5f),
+                                             cw_col - 16.0f, cells[ci], theme,
+                                             is_hdr ? theme.heading : with_alpha(theme.text, 0.90f));
+                    }
+                    y += lh + 2.0f;
+                }
             } else if (ln == "---" || ln == "***") {
                 dl->AddLine(ImVec2(ix0, y + 6.0f), ImVec2(ix1, y + 6.0f), u32(theme.border), 1.2f);
                 y += 14.0f;
             } else if (ln.empty()) {
-                y += body_sz * 0.55f;
+                y += body_sz * 0.50f;
             } else {
-                draw_text_ellipsis(dl, font, body_sz, ImVec2(ix0, y), iw, u32(with_alpha(theme.text, 0.92f)), ln);
-                y += body_sz * 1.42f;
+                draw_markdown_inline(dl, font, body_sz, ImVec2(ix0, y), iw, ln, theme, with_alpha(theme.text, 0.92f));
+                y += body_sz * 1.44f;
             }
         }
     }

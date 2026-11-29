@@ -40,6 +40,26 @@ sdlk doctor                  # probe Kitty graphics & keyboard support + MAME li
 
 ![sdlk ask with '/' fuzzy search & live Retina preview pane alongside sdlk progress with liquid-gradient bars and live throughput sparkline](docs/assets/widgets.png)
 
+### Standalone Retina `gum` Drop-In (`alias gum='sdlk gum'`)
+
+`sdlk` includes a **100% standalone, zero-external-dependency** Retina pixel-GUI replacement for all **14 Charm `gum` subcommands** — with syntax highlighting, live PNG/code previews, rich Markdown cards (checkboxes, inline code pills, tables), sortable CSV/TSV tables, click-to-caret multi-line editing, live `Ctrl+T` 5-theme switching (`tokyo`, `catppuccin`, `nord`, `amber`, `light`), and automatic plain-TTY / piped fallback:
+
+```bash
+alias gum='sdlk gum'
+
+FILE=$(gum file ./examples)                       # Finder-style browser with live syntax-highlighted code & PNG previews
+ROW=$(cat metrics.csv | gum table)                # Sortable CSV/TSV table with '/' cross-column filter
+NOTES=$(gum write --show-line-numbers)            # Multi-line Retina glass editor (click-to-caret, Ctrl+D submit)
+git diff | gum pager --show-line-numbers          # Smooth-scrolling syntax-highlighted diff/code viewer with '/' search
+cat README.md | gum format                        # Inline scrollback Markdown card (checkboxes, `code` pills, tables)
+gum style --border double "Shipped v0.7!"         # Inline glass banner (or exact UTF-8 box when captured for `gum join`)
+gum log --level info --structured "Done" ok true  # Fast native structured logging
+```
+
+![sdlk gum Retina suite: file browser with syntax-highlighted C preview, sortable benchmark table, rich Markdown format card, syntax-highlighted pager with search and diff, amber multi-line write editor, and light-theme PNG artwork preview](docs/assets/gum-suite.png)
+
+See [docs/widgets-and-gum.md](docs/widgets-and-gum.md) for the full 14/14 subcommand matrix and [docs/sdlk-cli.md](docs/sdlk-cli.md) for the complete `sdlk` CLI reference.
+
 ### Shared Ecosystem
 
 `sdl-kitty` shares its core C99 graphics kernel and terminal capability database across projects:
@@ -94,6 +114,8 @@ See [CHANGELOG.md](CHANGELOG.md) for recent changes.
 
 ## Docs
 
+- [Retina Shell Widgets & Standalone `sdlk gum` Drop-In Guide](docs/widgets-and-gum.md) — full 14/14 `gum` drop-in matrix, themes & keyboard shortcuts
+- [`sdlk` CLI Reference](docs/sdlk-cli.md) — `config`, `doctor --json`, `mame`, `completions`, and automation flags
 - [How We Hit 0.3 ms 1080p Terminal Presents](docs/blog-0.3ms-terminal-presents.md) — technical architecture & benchmark deep-dive
 - [Running Real SDL2/SDL3 Apps & SDL over SSH](docs/apps-and-ssh.md) — verified apps (`MAME`, `ffplay`, Dear ImGui, Nuklear) and X11-free SSH guide
 - [Upstream SDL3 Diff & Integration Notes](docs/upstream-sdl-diff.md) — 42-line upstream footprint & driver map
