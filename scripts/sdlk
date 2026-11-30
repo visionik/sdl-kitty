@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.8.3}"
+SDLK_VERSION="${SDLK_VERSION:-0.8.4}"
 
 # Scrub stale parent-terminal env vars when the active terminal unambiguously
 # identifies itself (e.g. launching iTerm2/WezTerm from inside Rex/Kitty/Ghostty
@@ -402,6 +402,27 @@ probe_kitty_keyboard() {
   return $((1 - KITTY_KB_OK))
 }
 
+BEL2_AUDIO_PROBED=0
+BEL2_AUDIO_OK=0
+
+probe_bel2_audio() {
+  if [ "$BEL2_AUDIO_PROBED" -eq 1 ]; then
+    return $((1 - BEL2_AUDIO_OK))
+  fi
+  BEL2_AUDIO_PROBED=1
+  if [ "${SDLK_NO_BEL2:-0}" = "1" ] || ! has_controlling_tty; then
+    BEL2_AUDIO_OK=0
+    return 1
+  fi
+  local resp=""
+  resp="$(tty_query $'\033_Aa=q,i=1\033\\')" || resp=""
+  case "$resp" in
+    *"_Ai=1,"*";OK"*|*"Ai=1,"*";OK"*|*"_Ai=1;OK"*) BEL2_AUDIO_OK=1 ;;
+    *)                                             BEL2_AUDIO_OK=0 ;;
+  esac
+  return $((1 - BEL2_AUDIO_OK))
+}
+
 # ---------------------------------------------------------------------------
 # SDL3 Kitty environment setup
 # ---------------------------------------------------------------------------
@@ -424,6 +445,11 @@ export_sdl_env() {
   if [ "${SDLK_BEL2:-0}" = "1" ] || [ "${SDL_AUDIO_DRIVER:-}" = "bel2" ] || [ "${SDL_AUDIODRIVER:-}" = "bel2" ]; then
     export SDL_AUDIO_DRIVER="bel2"
     export SDL_AUDIODRIVER="bel2"
+  elif [ -z "${SDL_AUDIO_DRIVER:-}" ] && [ -z "${SDL_AUDIODRIVER:-}" ] && [ "${SDLK_NO_BEL2:-0}" != "1" ]; then
+    if probe_bel2_audio; then
+      export SDL_AUDIO_DRIVER="bel2"
+      export SDL_AUDIODRIVER="bel2"
+    fi
   fi
   export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
   export SDL3_DYNAMIC_API="${SDL3_DYNAMIC_API:-$LIB_PATH}"
@@ -4389,6 +4415,15 @@ EOF
   [ -z "$ffplay_bin" ] && ffplay_bin="ffplay"
 
   local ff_cmd=("$ffplay_bin" -loglevel error)
+
+  # Auto-enable BEL2 audio when running inside bel2-run or a BEL2-capable terminal
+  if [ "$dry_run" -eq 0 ] && [ "$mute" -eq 0 ] && [ -z "${SDL_AUDIO_DRIVER:-}" ] && [ -z "${SDL_AUDIODRIVER:-}" ]; then
+    if probe_bel2_audio; then
+      export SDL_AUDIO_DRIVER="bel2"
+      export SDL_AUDIODRIVER="bel2"
+      force_audio=1
+    fi
+  fi
 
   # Auto-mute over SSH unless --audio or BEL2 audio driver was explicitly requested
   if [ "$mute" -eq 0 ] && [ "$force_audio" -eq 0 ] && [ "${SDL_AUDIO_DRIVER:-}" != "bel2" ] && [ "${SDL_AUDIODRIVER:-}" != "bel2" ]; then
