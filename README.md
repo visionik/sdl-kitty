@@ -6,7 +6,9 @@
 
 SDL3 (and SDL2 via bundled `sdl2-compat`) video driver that presents through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) — **only 42 lines added to upstream SDL3 core**.
 
-![sdl-kitty showcase: MAME, Arcade, Dear ImGui, and inline Geist ImGui cards running in the terminal](docs/assets/showcase.png)
+![Live Ghostty capture of sdl-kitty: 60 FPS Mandelbrot zoom with SHM latency HUD, inline Aqua Retina picker, interactive Dear ImGui with live theme/style switching, and alpha-blended fireworks](docs/assets/demo.webp)
+
+<sub>Unedited Ghostty terminal recording: `sdlk play --hud mandelbrot` (60 FPS SHM) · `sdlk ask --style aqua` · interactive `sdlk demo imgui` (SGR-1016 pixel mouse + live themes) · `sdlk demo fireworks` — [download full 60 FPS MP4](https://github.com/visionik/sdl-kitty/releases/download/v0.8.2/sdl-kitty-show-hn.mp4).</sub>
 
 Run real SDL3 and SDL2 apps (**MAME**, **FFplay**, **Dear ImGui**, **Nuklear**, and bundled demos) inside **Ghostty**, **Kitty**, **WezTerm**, **iTerm2**, or **Rex** — locally or **over SSH without X11 forwarding**:
 
