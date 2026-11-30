@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.8.1}"
+SDLK_VERSION="${SDLK_VERSION:-0.8.2}"
 
 # Scrub stale parent-terminal env vars when the active terminal unambiguously
 # identifies itself (e.g. launching iTerm2/WezTerm from inside Rex/Kitty/Ghostty
@@ -4279,6 +4279,173 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
+# sdlk play — play video, streams, webcam, or procedural patterns via ffplay
+# ---------------------------------------------------------------------------
+cmd_play() {
+  local mute=0 force_audio=0 loop=0 start_at="" timeout_sec="" dry_run=0
+  local extra_args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --hud)            export SDL_KITTY_HUD="1"; shift ;;
+      --hud=*)          export SDL_KITTY_HUD="${1#--hud=}"; shift ;;
+      --mute|-an)       mute=1; shift ;;
+      --audio)          force_audio=1; mute=0; shift ;;
+      --loop)           loop=1; shift ;;
+      --ss|--start)     start_at="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --ss=*|--start=*) start_at="${1#*=}"; shift ;;
+      --timeout|-t)     timeout_sec="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --timeout=*)      timeout_sec="${1#--timeout=}"; shift ;;
+      --dry-run)        dry_run=1; shift ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk play [options] <file|url|webcam|mandelbrot|life|testsrc> [ffplay-args...]
+
+Play local videos, direct media URLs, live webcam, or zero-download procedural
+visuals right inside your terminal using unmodified ffplay via sdl2-compat.
+
+Built-in presets (no files needed):
+  webcam | cam       Live webcam (macOS avfoundation / Linux v4l2)
+  mandelbrot         60 FPS procedural Mandelbrot fractal zoom
+  life               Neon Conway's Game of Life with decay trails
+  testsrc            60 FPS SMPTE / frame-counter stress test
+
+Options:
+  --hud[=SPEC]       Show live performance HUD (F12 toggles in-app)
+  --mute, -an        Disable audio (auto-enabled over SSH)
+  --audio            Keep audio enabled even over SSH
+  --loop             Loop playback continuously
+  --ss TIME          Seek to start time (e.g. 00:30 or 15)
+  --timeout SEC      Stop playback after SEC seconds
+  --dry-run          Print resolved ffplay command without launching
+
+Controls in ffplay: q or Esc = quit, Space = pause, Left/Right = seek, F12 = HUD.
+EOF
+        return 0
+        ;;
+      --)               shift; break ;;
+      -*)               extra_args+=("$1"); shift ;;
+      *)                break ;;
+    esac
+  done
+
+  local target="${1:-}"
+  [ $# -gt 0 ] && shift
+  while [ $# -gt 0 ]; do
+    extra_args+=("$1")
+    shift
+  done
+
+  if [ -z "$target" ]; then
+    if is_interactive_tty; then
+      local pick=""
+      pick="$(cmd_ask --print --subtitle "Requires ffplay (brew install ffmpeg) · q/Esc quits playback" \
+        "Play in Terminal" \
+        "Browse local video...|Open Retina file picker for any .mp4, .mov, .mkv, .gif" \
+        "Live Webcam|Real-time camera feed right inside your terminal" \
+        "Mandelbrot 60 FPS|Zero-download procedural fractal zoom" \
+        "Neon Game of Life|Zero-download Conway's Game of Life with trails" \
+        "SMPTE 60 FPS|Zero-download 60 FPS frame-counter stress test" || true)"
+      case "$pick" in
+        "Browse local video...")
+          target="$(cmd_file || true)"
+          [ -n "$target" ] || return 0
+          ;;
+        "Live Webcam")       target="webcam" ;;
+        "Mandelbrot 60 FPS") target="mandelbrot" ;;
+        "Neon Game of Life") target="life" ;;
+        "SMPTE 60 FPS")      target="testsrc" ;;
+        *)                   return 0 ;;
+      esac
+    else
+      err "Usage: sdlk play [--hud] [--mute] [--loop] <file|url|webcam|mandelbrot|life|testsrc>"
+      return 2
+    fi
+  fi
+
+  local ffplay_bin="${SDLK_FFPLAY_BIN:-}"
+  [ -z "$ffplay_bin" ] && ffplay_bin="$(command -v ffplay 2>/dev/null || true)"
+  if [ -z "$ffplay_bin" ] && [ "$dry_run" -eq 0 ]; then
+    err "ffplay not found in PATH."
+    if is_macos; then
+      info "Install with: ${C_BOLD}brew install ffmpeg${C_RESET}" >&2
+    else
+      info "Install with: ${C_BOLD}sudo apt install ffmpeg${C_RESET} (or your distro's ffmpeg package)" >&2
+    fi
+    return 127
+  fi
+  [ -z "$ffplay_bin" ] && ffplay_bin="ffplay"
+
+  local ff_cmd=("$ffplay_bin" -loglevel error)
+
+  # Auto-mute over SSH unless --audio was explicitly requested
+  if [ "$mute" -eq 0 ] && [ "$force_audio" -eq 0 ]; then
+    if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
+      mute=1
+    fi
+  fi
+  [ "$mute" -eq 1 ] && ff_cmd+=(-an)
+  [ -n "$start_at" ] && ff_cmd+=(-ss "$start_at")
+  [ "$loop" -eq 1 ] && ff_cmd+=(-loop 0)
+
+  case "$target" in
+    webcam|cam|camera)
+      if is_macos; then
+        ff_cmd+=(-f avfoundation -framerate 30 -video_size 1280x720 -i "0")
+      else
+        ff_cmd+=(-f v4l2 -framerate 30 -video_size 1280x720 -i "/dev/video0")
+      fi
+      ;;
+    mandelbrot|fractal)
+      ff_cmd+=(-f lavfi -i "mandelbrot=size=1280x720:rate=60")
+      ;;
+    life|gol)
+      ff_cmd+=(-f lavfi -i "life=size=640x360:rate=30:mold=10:life_color=#00f5ff:death_color=#ff2a85:mold_color=#0d1020")
+      ;;
+    testsrc|smpte)
+      ff_cmd+=(-f lavfi -i "testsrc2=size=1280x720:rate=60")
+      ;;
+    http://*|https://*|rtsp://*|rtmp://*)
+      local play_url="$target"
+      case "$target" in
+        *.mp4|*.MP4|*.mov|*.MOV|*.mkv|*.MKV|*.webm|*.WEBM|*.m3u8|*.mp3|*.ogg|*.gif|*.GIF|*.mp4\?*|*.webm\?*|*.m3u8\?*) ;;
+        *)
+          if [ "$dry_run" -eq 0 ] && command -v yt-dlp >/dev/null 2>&1; then
+            local resolved=""
+            resolved="$(yt-dlp -g -f 'b[height<=720]/b' "$target" 2>/dev/null | head -n 1 || true)"
+            [ -n "$resolved" ] && play_url="$resolved"
+          fi
+          ;;
+      esac
+      [ "$loop" -eq 0 ] && ff_cmd+=(-autoexit)
+      ff_cmd+=("$play_url")
+      ;;
+    *)
+      if [ "$dry_run" -eq 0 ] && [ ! -e "$target" ]; then
+        err "File not found: ${target}"
+        return 2
+      fi
+      [ "$loop" -eq 0 ] && ff_cmd+=(-autoexit)
+      ff_cmd+=("$target")
+      ;;
+  esac
+
+  if [ "${#extra_args[@]}" -gt 0 ]; then
+    ff_cmd+=("${extra_args[@]}")
+  fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    printf '%s\n' "${ff_cmd[*]}"
+    return 0
+  fi
+
+  if [ -n "$timeout_sec" ]; then
+    cmd_run --timeout "$timeout_sec" -- "${ff_cmd[@]}"
+  else
+    cmd_run -- "${ff_cmd[@]}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # sdlk env — print shell exports or JSON for running SDL2/SDL3 apps directly
 # ---------------------------------------------------------------------------
 cmd_env() {
@@ -5200,6 +5367,7 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk spin [opts] -- <cmd>    Retina spinner card while running a command
   sdlk progress [opts] Title   Retina progress card (stdin or -- <cmd>, sparkline, scrollable log)
   sdlk gum <subcmd> ...        100% standalone Retina replacement for Charm's gum (alias gum='sdlk gum')
+  sdlk play [opts] <target>    Play video, URL, webcam, or procedural visuals via ffplay
   sdlk run [--hud] <cmd> ...   Run any SDL3 or SDL2 binary with the Kitty driver
   sdlk env [--json|--fish]     Print SDL3/SDL2 Kitty environment exports
   sdlk config [show|set|get]   Persist defaults (rompath, snap-dir, theme, hud...)
@@ -5221,6 +5389,8 @@ ${C_BOLD}In-app hotkeys:${C_RESET}
 
 ${C_BOLD}Examples:${C_RESET}
   sdlk demo fireworks
+  sdlk play webcam
+  sdlk play video.mp4
   sdlk mame-roms robby gridlee
   sdlk mame robby
   sdlk bench --apply
@@ -5474,7 +5644,7 @@ _sdlk_completions() {
   cmd="${COMP_WORDS[1]:-}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=( $(compgen -W "mame mame-roms demo ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
+    COMPREPLY=( $(compgen -W "mame mame-roms demo play ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help --hud" -- "$cur") )
     return 0
   fi
 
@@ -5555,6 +5725,9 @@ _sdlk_completions() {
         COMPREPLY=( $(compgen -W "--indeterminate --wait --auto-close --feed --subtitle --theme --style --font-size" -- "$cur") )
       fi
       ;;
+    play)
+      COMPREPLY=( $(compgen -W "--hud --mute --audio --loop --ss --timeout --dry-run webcam mandelbrot life testsrc" -- "$cur") )
+      ;;
     run)
       COMPREPLY=( $(compgen -W "--hud --timeout" -- "$cur") )
       ;;
@@ -5612,6 +5785,7 @@ _sdlk() {
     'spin:Run a command with a Retina glass spinner'
     'progress:Render an inline Retina progress card'
     'gum:Standalone drop-in replacement for Charm gum'
+    'play:Play video, URL, webcam, or procedural visuals via ffplay'
     'run:Run any SDL2/SDL3 binary with the Kitty driver'
     'env:Print SDL3/SDL2 Kitty environment exports'
     'config:Inspect or persist sdlk defaults'
@@ -5657,6 +5831,9 @@ _sdlk() {
     spin)    _values 'spin' --title --show-output --show-error --theme --style ;;
     progress)
       _values 'progress' --indeterminate --wait --auto-close --feed --subtitle --theme --style --font-size
+      ;;
+    play)
+      _values 'play' --hud --mute --audio --loop --ss --timeout --dry-run webcam mandelbrot life testsrc
       ;;
     run)
       _values 'run' --hud --timeout
@@ -5705,6 +5882,8 @@ complete -c sdlk -n "__fish_use_subcommand" -a "spin" -d "Run command under a Re
 complete -c sdlk -n "__fish_use_subcommand" -a "progress" -d "Render Retina progress card"
 complete -c sdlk -n "__fish_use_subcommand" -a "gum" -d "Standalone drop-in for Charm gum"
 complete -c sdlk -n "__fish_seen_subcommand_from gum" -a "choose filter confirm input write spin file table pager format style join log version"
+complete -c sdlk -n "__fish_use_subcommand" -a "play" -d "Play video, URL, webcam, or procedural visuals via ffplay"
+complete -c sdlk -n "__fish_seen_subcommand_from play" -a "webcam mandelbrot life testsrc"
 complete -c sdlk -n "__fish_use_subcommand" -a "run" -d "Run any SDL2/SDL3 app with Kitty driver"
 complete -c sdlk -n "__fish_use_subcommand" -a "env" -d "Print SDL Kitty environment exports"
 complete -c sdlk -n "__fish_use_subcommand" -a "config" -d "Persist sdlk defaults"
@@ -5791,6 +5970,7 @@ main() {
     spin)               cmd_spin "$@" ;;
     progress)           cmd_progress "$@" ;;
     gum)                cmd_gum "$@" ;;
+    play)               cmd_play "$@" ;;
     run)                cmd_run "$@" ;;
     --)                 cmd_run "$@" ;;
     env)                cmd_env "$@" ;;
@@ -5806,7 +5986,7 @@ main() {
     *)
       err "Unknown command: ${cmd}"
       local guess=""
-      guess="$(suggest_closest "$cmd" mame mame-roms demo ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
+      guess="$(suggest_closest "$cmd" mame mame-roms demo play ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
       if [ -n "$guess" ]; then
         info "Did you mean: ${C_BOLD}sdlk ${guess}${C_RESET} ?" >&2
       else

@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.2] — 2026-11-29
+
+### Added
+- **`sdlk play` (`scripts/sdlk`):** play any local video/audio/GIF (`sdlk play movie.mp4`), direct media URL (with optional `yt-dlp` resolution), live terminal webcam (`sdlk play webcam` — macOS `avfoundation` / Linux `v4l2`), or zero-download procedural visuals (`mandelbrot`, `life`, `testsrc`) straight inside your terminal via unmodified `ffplay` → bundled `sdl2-compat` → `SDL_VIDEO_DRIVER=kitty`. Supports `--hud`, `--mute`/`-an` (auto-enabled over SSH), `--loop`, `--ss`, `--timeout`, `--dry-run`, interactive Retina picker when invoked with no args, and bash/zsh/fish completions.
+
+### Fixed
+- **Bundled `starfield` and `dvd_bounce` demos (`examples/starfield.c`, `examples/dvd_bounce.c`):** removed hardcoded `setenv("SDL_KITTY_TRANSMIT", "direct", 1)` (which broke SHM/zlib negotiation), removed raw `STDOUT_FILENO` `"ASCII:"` writes and black waiting screens (`phase = 0`), enabled `SDL_WINDOW_RESIZABLE`, and switched `starfield` to `SDL_MapSurfaceRGB()` + live surface dimensions.
+
 ## [0.8.1] — 2026-11-29
 
 ### Fixed

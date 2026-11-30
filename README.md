@@ -31,6 +31,7 @@ sdlk                         # persistent interactive launcher (tabbed glass car
 sdlk demo                    # bundled demos: fireworks, Dear ImGui, mouse_paint, alpha_blit...
 sdlk mame-roms               # download free non-commercial arcade ROMs from mamedev.org (graphical progress)
 sdlk mame --hud robby        # play Robby Roto in your terminal (F1 controls toast, F12 perf HUD, F10 PNG)
+sdlk play video.mp4          # play local videos, URLs, live webcam (`sdlk play webcam`), or `mandelbrot` via ffplay
 sdlk run ffplay video.mp4    # run unmodified SDL2/SDL3 binaries with SDL_VIDEO_DRIVER=kitty
 sdlk ask "Pick?" "A|Sub|a.png" "B|Sub"  # Retina picker card (Geist font, '/' fuzzy search, live PNG previews)
 job | sdlk progress "Title"  # Retina progress card (liquid-gradient dual bars, throughput sparkline, vector icons)

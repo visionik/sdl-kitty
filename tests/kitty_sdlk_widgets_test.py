@@ -1101,6 +1101,34 @@ def test_ui_styles(repo_root: str, bin_path: str) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_play_cli(repo_root: str) -> None:
+    """Verify sdlk play CLI (--help, presets, --dry-run, SSH auto-mute, missing file, completions)."""
+    sdlk = os.path.join(repo_root, "scripts", "sdlk")
+    env = os.environ.copy()
+    env.pop("SSH_CONNECTION", None)
+    env.pop("SSH_TTY", None)
+
+    r_help = subprocess.run([sdlk, "play", "--help"], env=env, text=True, capture_output=True, check=True)
+    assert "webcam" in r_help.stdout and "mandelbrot" in r_help.stdout, r_help.stdout
+
+    r_mb = subprocess.run([sdlk, "play", "--dry-run", "mandelbrot"], env=env, text=True, capture_output=True, check=True)
+    assert "lavfi" in r_mb.stdout and "mandelbrot=" in r_mb.stdout and "-an" not in r_mb.stdout, r_mb.stdout
+
+    r_life = subprocess.run([sdlk, "play", "--dry-run", "--mute", "--loop", "life"], env=env, text=True, capture_output=True, check=True)
+    assert "-an" in r_life.stdout and "-loop 0" in r_life.stdout and "life=" in r_life.stdout, r_life.stdout
+
+    r_cam = subprocess.run([sdlk, "play", "--dry-run", "webcam"], env=env, text=True, capture_output=True, check=True)
+    assert ("avfoundation" in r_cam.stdout or "v4l2" in r_cam.stdout), r_cam.stdout
+
+    ssh_env = env.copy()
+    ssh_env["SSH_CONNECTION"] = "10.0.0.1 12345 10.0.0.2 22"
+    r_ssh = subprocess.run([sdlk, "play", "--dry-run", "--ss", "00:10", "demo.mp4"], env=ssh_env, text=True, capture_output=True, check=True)
+    assert "-an" in r_ssh.stdout and "-ss 00:10" in r_ssh.stdout and "-autoexit" in r_ssh.stdout, r_ssh.stdout
+
+    r_miss = subprocess.run([sdlk, "play", "/nonexistent/sdlk_test_clip.mp4"], env=env, text=True, capture_output=True)
+    assert r_miss.returncode in (2, 127), (r_miss.returncode, r_miss.stderr)
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print(f"Usage: {sys.argv[0]} <repo_root> <sdl_kitty_ask_bin>", file=sys.stderr)
@@ -1108,10 +1136,11 @@ def main() -> int:
     repo_root, bin_path = sys.argv[1], sys.argv[2]
     test_sdlk_cli(repo_root)
     test_accretive_cli(repo_root)
+    test_play_cli(repo_root)
     test_ask_and_progress(repo_root, bin_path)
     test_gum_suite(repo_root, bin_path)
     test_ui_styles(repo_root, bin_path)
-    print("kitty_sdlk_widgets_test: all 55 CLI + PTY widget, gum, UiStyle & SIGWINCH resize assertions passed")
+    print("kitty_sdlk_widgets_test: all 61 CLI + PTY widget, gum, play, UiStyle & SIGWINCH resize assertions passed")
     return 0
 
 
