@@ -131,19 +131,19 @@ int main(void)
     int logo_w, logo_h;
     float x, y, vx, vy;
     int color_i = 0;
-    int phase = 0; /* 0 = wait for key, 1 = bounce */
+    int phase = 1; /* start bouncing immediately */
     int run = 1;
     Uint64 prev_ms;
 
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "kitty");
-    setenv("SDL_KITTY_TRANSMIT", "direct", 1);
+    /* Do NOT force SDL_KITTY_TRANSMIT=direct — let the driver negotiate SHM / zlib. */
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
 
-    window = SDL_CreateWindow("dvd-bounce", 0, 0, 0);
+    window = SDL_CreateWindow("dvd-bounce", 0, 0, SDL_WINDOW_RESIZABLE);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
@@ -157,16 +157,6 @@ int main(void)
         SDL_Quit();
         return 1;
     }
-
-    write(STDOUT_FILENO, "ASCII: press any key to start DVD bounce (q quits)\r\n", 54);
-
-    /* Waiting screen */
-    SDL_FillSurfaceRect(surf, NULL, 0x00101010u);
-    {
-        SDL_Rect bar = { ww / 4, wh / 2 - 8, ww / 2, 16 };
-        SDL_FillSurfaceRect(surf, &bar, 0x00444444u);
-    }
-    SDL_UpdateWindowSurface(window);
 
     logo_w = SDL_max(80, ww / 5);
     logo_h = SDL_max(40, logo_w / 2);
@@ -209,7 +199,6 @@ int main(void)
                     run = 0;
                 } else if (phase == 0) {
                     phase = 1;
-                    write(STDOUT_FILENO, "ASCII: bouncing — q to quit\r\n", 30);
                     prev_ms = SDL_GetTicks();
                 }
             }

@@ -14,7 +14,7 @@ typedef struct {
     float x, y, z;
 } Star;
 
-static Uint32 star_color(float z, float zmax)
+static Uint32 star_color(SDL_Surface *surf, float z, float zmax)
 {
     /* Brighter / whiter as stars approach the camera (small z). */
     float t = 1.0f - (z / zmax);
@@ -24,9 +24,9 @@ static Uint32 star_color(float z, float zmax)
     if (t > 1.0f) {
         t = 1.0f;
     }
-    const int c = 40 + (int)(t * 215.0f);
-    const int b = 40 + (int)(t * t * 215.0f);
-    return ((Uint32)c << 16) | ((Uint32)c << 8) | (Uint32)b;
+    const Uint8 c = (Uint8)(40 + (int)(t * 215.0f));
+    const Uint8 b = (Uint8)(60 + (int)(t * t * 195.0f));
+    return SDL_MapSurfaceRGB(surf, c, c, b);
 }
 
 static void put_pixel(SDL_Surface *s, int x, int y, Uint32 color)
@@ -75,7 +75,8 @@ static SDL_Surface *get_surface(SDL_Window *w, int *ww, int *wh)
     if (!surf) {
         return NULL;
     }
-    SDL_GetWindowSize(w, ww, wh);
+    *ww = surf->w;
+    *wh = surf->h;
     return surf;
 }
 
@@ -85,7 +86,6 @@ int main(void)
     SDL_Surface *surf = NULL;
     Star stars[MAX_STARS];
     int ww = 0, wh = 0;
-    int phase = 0; /* 0 = wait, 1 = fly */
     int run = 1;
     int boost = 0;
     float zmax = 400.0f;
@@ -94,7 +94,7 @@ int main(void)
     Uint64 prev_ms;
 
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "kitty");
-    setenv("SDL_KITTY_TRANSMIT", "direct", 1);
+    /* Do NOT force SDL_KITTY_TRANSMIT=direct — let the driver negotiate SHM / zlib. */
     SDL_srand(0);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -102,7 +102,7 @@ int main(void)
         return 1;
     }
 
-    window = SDL_CreateWindow("starfield", 0, 0, 0);
+    window = SDL_CreateWindow("starfield", 0, 0, SDL_WINDOW_RESIZABLE);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
@@ -116,15 +116,6 @@ int main(void)
         SDL_Quit();
         return 1;
     }
-
-    write(STDOUT_FILENO, "ASCII: press any key for starfield (hold space to boost, q quits)\r\n", 68);
-
-    SDL_FillSurfaceRect(surf, NULL, 0x00000000u);
-    {
-        SDL_Rect bar = { ww / 4, wh / 2 - 8, ww / 2, 16 };
-        SDL_FillSurfaceRect(surf, &bar, 0x00222222u);
-    }
-    SDL_UpdateWindowSurface(window);
 
     init_stars(stars, MAX_STARS, zmax, spread);
     prev_ms = SDL_GetTicks();
@@ -150,15 +141,6 @@ int main(void)
                     run = 0;
                 } else if (e.key.scancode == SDL_SCANCODE_SPACE) {
                     boost = 1;
-                    if (phase == 0) {
-                        phase = 1;
-                        write(STDOUT_FILENO, "ASCII: warp engaged\r\n", 22);
-                        prev_ms = SDL_GetTicks();
-                    }
-                } else if (phase == 0) {
-                    phase = 1;
-                    write(STDOUT_FILENO, "ASCII: warp engaged\r\n", 22);
-                    prev_ms = SDL_GetTicks();
                 }
             } else if (e.type == SDL_EVENT_KEY_UP) {
                 if (e.key.scancode == SDL_SCANCODE_SPACE) {
@@ -167,10 +149,6 @@ int main(void)
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 if (e.button.button == 1) {
                     boost = 1;
-                    if (phase == 0) {
-                        phase = 1;
-                        prev_ms = SDL_GetTicks();
-                    }
                 }
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 if (e.button.button == 1) {
@@ -192,62 +170,57 @@ int main(void)
         }
         prev_ms = now;
 
-        SDL_FillSurfaceRect(surf, NULL, 0x00000000u);
+        SDL_FillSurfaceRect(surf, NULL, SDL_MapSurfaceRGB(surf, 2, 4, 12));
 
-        if (phase == 0) {
-            SDL_Rect bar = { ww / 4, wh / 2 - 8, ww / 2, 16 };
-            SDL_FillSurfaceRect(surf, &bar, 0x00222222u);
-        } else {
-            sp = speed * (boost ? 3.5f : 1.0f);
-            for (i = 0; i < MAX_STARS; ++i) {
-                float sx, sy, prev_z;
-                int px, py, size;
-                Uint32 col;
+        sp = speed * (boost ? 3.5f : 1.0f);
+        for (i = 0; i < MAX_STARS; ++i) {
+            float sx, sy, prev_z;
+            int px, py, size;
+            Uint32 col;
 
-                prev_z = stars[i].z;
-                stars[i].z -= sp * dt;
-                if (stars[i].z <= 1.0f) {
-                    reset_star(&stars[i], zmax, spread);
-                    continue;
-                }
-
-                /* Perspective project. */
-                sx = cx + (stars[i].x / stars[i].z) * fov;
-                sy = cy + (stars[i].y / stars[i].z) * fov;
-                px = (int)(sx + 0.5f);
-                py = (int)(sy + 0.5f);
-
-                if (px < -4 || py < -4 || px >= ww + 4 || py >= wh + 4) {
-                    reset_star(&stars[i], zmax, spread);
-                    continue;
-                }
-
-                /* Motion streak toward center when boosting. */
-                if (boost && prev_z > stars[i].z + 1.0f) {
-                    const float psx = cx + (stars[i].x / prev_z) * fov;
-                    const float psy = cy + (stars[i].y / prev_z) * fov;
-                    int x0 = (int)psx, y0 = (int)psy;
-                    int x1 = px, y1 = py;
-                    int steps, s;
-                    const int dx = x1 - x0;
-                    const int dy = y1 - y0;
-                    steps = SDL_max(SDL_abs(dx), SDL_abs(dy));
-                    if (steps > 40) {
-                        steps = 40;
-                    }
-                    for (s = 0; s <= steps; ++s) {
-                        const float t = steps ? (float)s / (float)steps : 1.0f;
-                        put_pixel(surf,
-                                  x0 + (int)(dx * t),
-                                  y0 + (int)(dy * t),
-                                  star_color(stars[i].z + (prev_z - stars[i].z) * (1.0f - t), zmax));
-                    }
-                }
-
-                size = 1 + (int)((1.0f - stars[i].z / zmax) * 2.5f);
-                col = star_color(stars[i].z, zmax);
-                put_dot(surf, px, py, size, col);
+            prev_z = stars[i].z;
+            stars[i].z -= sp * dt;
+            if (stars[i].z <= 1.0f) {
+                reset_star(&stars[i], zmax, spread);
+                continue;
             }
+
+            /* Perspective project. */
+            sx = cx + (stars[i].x / stars[i].z) * fov;
+            sy = cy + (stars[i].y / stars[i].z) * fov;
+            px = (int)(sx + 0.5f);
+            py = (int)(sy + 0.5f);
+
+            if (px < -4 || py < -4 || px >= ww + 4 || py >= wh + 4) {
+                reset_star(&stars[i], zmax, spread);
+                continue;
+            }
+
+            /* Motion streak toward center when boosting. */
+            if (boost && prev_z > stars[i].z + 1.0f) {
+                const float psx = cx + (stars[i].x / prev_z) * fov;
+                const float psy = cy + (stars[i].y / prev_z) * fov;
+                int x0 = (int)psx, y0 = (int)psy;
+                int x1 = px, y1 = py;
+                int steps, s;
+                const int dx = x1 - x0;
+                const int dy = y1 - y0;
+                steps = SDL_max(SDL_abs(dx), SDL_abs(dy));
+                if (steps > 40) {
+                    steps = 40;
+                }
+                for (s = 0; s <= steps; ++s) {
+                    const float t = steps ? (float)s / (float)steps : 1.0f;
+                    put_pixel(surf,
+                              x0 + (int)(dx * t),
+                              y0 + (int)(dy * t),
+                              star_color(surf, stars[i].z + (prev_z - stars[i].z) * (1.0f - t), zmax));
+                }
+            }
+
+            size = 1 + (int)((1.0f - stars[i].z / zmax) * 2.5f);
+            col = star_color(surf, stars[i].z, zmax);
+            put_dot(surf, px, py, size, col);
         }
 
         SDL_UpdateWindowSurface(window);
