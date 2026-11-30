@@ -421,6 +421,10 @@ export_sdl_env() {
   require_lib
   export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}"
   export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kitty}"
+  if [ "${SDLK_BEL2:-0}" = "1" ] || [ "${SDL_AUDIO_DRIVER:-}" = "bel2" ] || [ "${SDL_AUDIODRIVER:-}" = "bel2" ]; then
+    export SDL_AUDIO_DRIVER="bel2"
+    export SDL_AUDIODRIVER="bel2"
+  fi
   export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
   export SDL3_DYNAMIC_API="${SDL3_DYNAMIC_API:-$LIB_PATH}"
   export SDL2COMPAT_SDL3_LIBRARY="${SDL2COMPAT_SDL3_LIBRARY:-$LIB_PATH}"
@@ -4297,6 +4301,7 @@ cmd_play() {
       --hud=*)          export SDL_KITTY_HUD="${1#--hud=}"; shift ;;
       --mute|-an)       mute=1; shift ;;
       --audio)          force_audio=1; mute=0; shift ;;
+      --bel2)           export SDL_AUDIO_DRIVER="bel2"; export SDL_AUDIODRIVER="bel2"; force_audio=1; mute=0; shift ;;
       --loop)           loop=1; shift ;;
       --ss|--start)     start_at="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --ss=*|--start=*) start_at="${1#*=}"; shift ;;
@@ -4318,8 +4323,9 @@ Built-in presets (no files needed):
 
 Options:
   --hud[=SPEC]       Show live performance HUD (F12 toggles in-app)
-  --mute, -an        Disable audio (auto-enabled over SSH)
+  --mute, -an        Disable audio (auto-enabled over SSH unless BEL2 is active)
   --audio            Keep audio enabled even over SSH
+  --bel2             Route audio over BEL2 (ESC _ A) via SDL_AUDIO_DRIVER=bel2
   --loop             Loop playback continuously
   --ss TIME          Seek to start time (e.g. 00:30 or 15)
   --timeout SEC      Stop playback after SEC seconds
@@ -4384,8 +4390,8 @@ EOF
 
   local ff_cmd=("$ffplay_bin" -loglevel error)
 
-  # Auto-mute over SSH unless --audio was explicitly requested
-  if [ "$mute" -eq 0 ] && [ "$force_audio" -eq 0 ]; then
+  # Auto-mute over SSH unless --audio or BEL2 audio driver was explicitly requested
+  if [ "$mute" -eq 0 ] && [ "$force_audio" -eq 0 ] && [ "${SDL_AUDIO_DRIVER:-}" != "bel2" ] && [ "${SDL_AUDIODRIVER:-}" != "bel2" ]; then
     if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
       mute=1
     fi
