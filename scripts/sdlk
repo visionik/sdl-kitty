@@ -2344,14 +2344,21 @@ DEMO_CATALOG=(
 )
 
 cmd_demo() {
-  local clean_args=() json_out=0 list_mode=0 _a
-  for _a in "$@"; do
-    case "$_a" in
-      --hud)    export SDL_KITTY_HUD="1" ;;
-      --hud=*)  export SDL_KITTY_HUD="${_a#--hud=}" ;;
-      --json)   json_out=1; list_mode=1 ;;
-      --list|-l) list_mode=1 ;;
-      *)        clean_args+=("$_a") ;;
+  local clean_args=() json_out=0 list_mode=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --hud)    export SDL_KITTY_HUD="1"; shift ;;
+      --hud=*)  export SDL_KITTY_HUD="${1#--hud=}"; shift ;;
+      --theme)
+        [ $# -ge 2 ] && { export SDL_KITTY_ASK_THEME="$2"; shift 2; } || shift ;;
+      --theme=*) export SDL_KITTY_ASK_THEME="${1#--theme=}"; shift ;;
+      --style|--ui-style)
+        [ $# -ge 2 ] && { export SDL_KITTY_ASK_STYLE="$2"; shift 2; } || shift ;;
+      --style=*) export SDL_KITTY_ASK_STYLE="${1#--style=}"; shift ;;
+      --ui-style=*) export SDL_KITTY_ASK_STYLE="${1#--ui-style=}"; shift ;;
+      --json)   json_out=1; list_mode=1; shift ;;
+      --list|-l) list_mode=1; shift ;;
+      *)        clean_args+=("$1"); shift ;;
     esac
   done
   set -- ${clean_args[@]+"${clean_args[@]}"}
