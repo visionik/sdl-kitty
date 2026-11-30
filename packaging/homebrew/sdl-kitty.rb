@@ -12,27 +12,27 @@ class SdlKitty < Formula
   desc "Run SDL3/SDL2 apps (MAME, FFplay, Dear ImGui) inside Kitty-graphics terminals"
   homepage "https://github.com/visionik/sdl-kitty"
   license "Zlib"
-  version "0.8.1"
+  version "0.8.2"
 
   # Prebuilt relocatable tarballs from GitHub Releases (fast, no compile needed).
   # Update version + sha256 values from the release SHA256SUMS file.
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/visionik/sdl-kitty/releases/download/v#{version}/sdl-kitty-#{version}-darwin-arm64.tar.gz"
-      sha256 "5a23e33fb279264368fca16dd8a827a09c359778d216624eeb50377cc27c17a7"
+      sha256 "641cd7bae52ee1325aef6d4b88257893c3d8daf84649d69484257a77a40844fb"
     else
       url "https://github.com/visionik/sdl-kitty/releases/download/v#{version}/sdl-kitty-#{version}-darwin-x86_64.tar.gz"
-      sha256 "ab9dea9c04940410b719f07d08d5e5853fdd2486ffab099de7381bd722e68d45"
+      sha256 "ae45a7822ca9a7833fc6dd1b1f353b2e044c2ed542866c94a7790f662ff30960"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/visionik/sdl-kitty/releases/download/v#{version}/sdl-kitty-#{version}-linux-arm64.tar.gz"
-      sha256 "940b5cf1a0ba712fc41eb0ed7430c3e46d25beaecfebdcb4567cfd3b31d3a01e"
+      sha256 "d2e533c54391f408a97f1d47d677580b325155164ce51f19619fb041ee9ff6c4"
     else
       url "https://github.com/visionik/sdl-kitty/releases/download/v#{version}/sdl-kitty-#{version}-linux-x86_64.tar.gz"
-      sha256 "76429fe230e4d3792e33c2e8be95c5965bbd503b0e416099218075bd6fbf7f10"
+      sha256 "efbe37ae9ed739499c81df1c5b3d88f0ed25362fd5de1b4d89b3a81ad607d855"
     end
   end
 
