@@ -11,11 +11,13 @@
 | `sdlk mame --list [--json]` | List all locally discovered playable ROMs (`ROMS_DIR`, `MAME_ROMPATH`, standard MAME dirs) |
 | `sdlk mame --recent [--json]` | Show recently played arcade games in MRU order |
 | `sdlk mame-roms [--list [--json]\|--all]` | Browse or download official free non-commercial ROMs from `mamedev.org` |
-| `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `imgui`, `mouse_paint`, ...) |
-| `sdlk ask [opts] "Question?" Opt...` | Render a Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--limit N`, `--selected A,B`, `--tab`, `--preview`, `--theme`; plain-TTY fallback) |
-| `sdlk confirm [opts] "Question?"` | Render a compact Yes/No Retina confirmation dialog (`--default yes\|no`, `--yes-label`, `--no-label`, `--json`; exit `0`/`1`/`255`; `[Y/n]` TTY fallback) |
-| `producer \| sdlk progress [opts] "Title"` | Render a live Retina progress card (`--indeterminate` comet bar, sparkline, ETA, 2000-line timestamped log) |
+| `sdlk demo [--list [--json]\|name]` | Run or list bundled SDL3 demos (`fireworks`, `starfield`, `imgui`, `mouse_paint`, ...) |
+| `sdlk play [opts] <target>` | Play local video/GIF, URL, live `webcam`, or procedural presets (`mandelbrot`, `life`, `testsrc`) via unmodified `ffplay` (`--hud`, `--mute`, `--loop`, `--ss`; auto-mutes over SSH) |
+| `sdlk ask [opts] "Question?" Opt...` | Render an inline 1:1 Retina picker card (`--print`, `--json`, `--stdin`, `--filter`, `--default`, `--multi`, `--limit N`, `--selected A,B`, `--tab`, `--preview`, `--theme`, `--style`; plain-TTY fallback) |
+| `sdlk confirm [opts] "Question?"` | Render an inline Yes/No Retina confirmation dialog (`--default yes\|no`, `--yes-label`, `--no-label`, `--theme`, `--style`, `--json`; exit `0`/`1`/`255`; `[Y/n]` TTY fallback) |
+| `producer \| sdlk progress [opts] "Title"` | Render a live inline Retina progress card (`--indeterminate` comet bar, sparkline, ETA, 2000-line timestamped log, `--theme`, `--style`) |
 | `sdlk progress [opts] ["Title"] -- <cmd...>` | Wrap any command in a live progress card (auto-parses CMake/Ninja/CTest/`%`; exact exit code; plain passthrough outside Kitty) |
+| `sdlk gum <subcmd> ...` | 100% standalone Retina drop-in for all 14 Charm `gum` subcommands (`alias gum='sdlk gum'`) |
 | `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
 | `sdlk env [--json\|--fish]` | Print `SDL_*` / `DYLD_LIBRARY_PATH` exports (`eval "$(sdlk env)"`) |
 | `sdlk config [show\|get\|set\|unset\|path]` | Persist defaults to `~/.config/sdl-kitty/env.sh` (auto-loaded; explicit env overrides) |
@@ -31,10 +33,23 @@
 sdlk config set rompath "/path/to/MAME ROMs (merged)"
 sdlk config set snap-dir "/path/to/mame/snap"
 sdlk config set theme catppuccin        # tokyo | catppuccin | nord | amber | light
+sdlk config set style aqua              # mica | aqua | platinum | cube | minimal | neon
 sdlk config show --json
 ```
 
-You can also cycle themes live inside any `sdlk` / `sdlk ask` / `sdlk progress` card with **`Ctrl+T`** and save the active theme directly to `env.sh` with **`Ctrl+S`**.
+You can also cycle UI styles live with **`Ctrl+Y`**, cycle color themes live with **`Ctrl+T`**, and save both directly to `env.sh` with **`Ctrl+S`**. Interactive widgets default to an **inline 1:1 physical Retina strip** directly below your terminal text without wiping scrollback (set `SDLK_CENTER=1` or `SDLK_FULLSCREEN=1` to center or fill the terminal).
+
+## Play Video, Webcam & Procedural Visuals (`sdlk play`)
+
+Play local media, direct URLs (with optional `yt-dlp` resolution), live webcam (`avfoundation` on macOS / `v4l2` on Linux), or zero-download procedural patterns via unmodified `ffplay`:
+
+```bash
+sdlk play movie.mp4             # local video/audio/GIF (auto-mutes over SSH)
+sdlk play --hud webcam          # live terminal webcam with perf HUD
+sdlk play mandelbrot            # 60 FPS procedural Mandelbrot fractal zoom
+sdlk play life                  # Neon Conway's Game of Life with decay trails
+sdlk play                       # interactive Retina picker
+```
 
 ## Pipe-Friendly Picker (`sdlk ask --stdin --print`)
 
@@ -82,6 +97,6 @@ sdlk run --timeout 3 ./my-sdl3-smoke-test
 
 ## Interactive Hotkeys
 
-- **In `sdlk` / `sdlk ask`:** `↑`/`↓` or `j`/`k` move, `PageUp`/`PageDown` (±5), `Home`/`End` or `g`/`G` top/bottom, `Tab` or `h`/`l` switch tabs, `/` fuzzy filter, `1`–`9` quick pick, `Space` toggle / `Ctrl+A` select all visible / `Ctrl+D` clear all (`--multi`), `Ctrl+T` cycle theme, `Ctrl+S` save theme, `Enter` confirm, `Esc` cancel.
-- **In `sdlk progress`:** `↑`/`↓` or `j`/`k` / `PageUp`/`PageDown` / `g`/`G` scroll the 2,000-line Activity Log (scrolling up pauses auto-follow; `End`/`G` resumes follow), `Ctrl+T` cycle theme, `Ctrl+S` save theme, `Esc` cancel.
+- **In `sdlk` / `sdlk ask`:** `↑`/`↓` or `j`/`k` move, `PageUp`/`PageDown` (±5), `Home`/`End` or `g`/`G` top/bottom, `Tab` or `h`/`l` switch tabs, `/` fuzzy filter, `1`–`9` quick pick, `Space` toggle / `Ctrl+A` select all visible / `Ctrl+D` clear all (`--multi`), `Ctrl+Y` cycle UI style, `Ctrl+T` cycle theme, `Ctrl+S` save style + theme, `Enter` confirm, `Esc` cancel.
+- **In `sdlk progress`:** `↑`/`↓` or `j`/`k` / `PageUp`/`PageDown` / `g`/`G` scroll the 2,000-line Activity Log (scrolling up pauses auto-follow; `End`/`G` resumes follow), `Ctrl+Y` cycle UI style, `Ctrl+T` cycle theme, `Ctrl+S` save style + theme, `Esc` cancel.
 - **In every SDL app (`sdlk mame` / `sdlk demo` / `sdlk run`):** `F12` toggle live HUD, `Shift+F12` cycle HUD corner, `F10` lossless PNG screenshot (`SDL_KITTY_CAPTURE_DIR`), `Shift+F10` record MP4, `F1` toggle help overlay.

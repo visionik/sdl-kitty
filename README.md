@@ -75,6 +75,62 @@ See [docs/widgets-and-gum.md](docs/widgets-and-gum.md) for the full 14/14 subcom
 
 This repo is a meta-project: the `sdlk` CLI, examples, docs, terminal profiles, `third_party/libkittyops`, `third_party/sdl2-compat`, and an SDL3 submodule (`third_party/SDL` on branch `sdl-kitty-v0`) that contains the driver under `src/video/kitty/` (**42 lines across 4 upstream files**; see [docs/upstream-sdl-diff.md](docs/upstream-sdl-diff.md)).
 
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Apps["Apps & Retina CLI"]
+        A1["SDL2 Apps (MAME, ffplay)"]
+        A2["SDL3 Apps (Dear ImGui, Nuklear, Demos)"]
+        A3["sdlk CLI (14/14 gum drop-ins, sdlk play, 6 live UI styles)"]
+    end
+
+    subgraph Intercept["Zero-Modification Interception"]
+        S2["Bundled sdl2-compat (SDL_DYNAMIC_API)"]
+        S3["Private libSDL3 + src/video/kitty (42-line upstream diff)"]
+    end
+
+    subgraph Kernel["Present & Input Engine"]
+        TF["terminal-facts + sdl-kitty.toml (XTVERSION & capability probe)"]
+        KO["libkittyops (NEON/AVX2 tile-diff, a=c scroll, parallel zlib)"]
+        TX["Async PTY Writer (POSIX SHM t=s, o=z zlib, a=f dirty edits)"]
+        IN["TTY Input Parser (CSI-u keys, SGR 1006/1016 mouse, SIGWINCH, OSC 52)"]
+    end
+
+    subgraph Hosts["Kitty-Graphics Terminals (Local or SSH)"]
+        T1["Ghostty"]
+        T2["Kitty"]
+        T3["iTerm2 3.7+"]
+        T4["WezTerm"]
+        T5["Rex"]
+    end
+
+    A1 --> S2 --> S3
+    A2 --> S3
+    A3 --> S3
+    TF -.-> S3
+    S3 --> KO --> TX
+    TX -->|"Kitty APC graphics"| Hosts
+    Hosts -->|"Keys, Mouse, Resize, Clipboard"| IN --> S3
+```
+
+### Frame Present Hot Path
+
+```mermaid
+flowchart TD
+    F["SDL_UpdateWindowSurface / SDL_RenderPresent"] --> D["SIMD Tile-Diff (ARM64 NEON / x86_64 AVX2)"]
+    D -->|"0 changed tiles"| SKIP["Skip Present (0.029 ms)"]
+    D -->|"Scrolled + a=c capable"| SC["Ping-Pong a=c Scroll-Compose + Edge Patch"]
+    D -->|"Sparse dirty + a=f capable"| AF["Multi-Rect a=f Dirty Edit (0.046 ms, -93% wire)"]
+    D -->|"Full frame"| FULL{"Local SHM available?"}
+    FULL -->|"Yes (Ghostty, Kitty, iTerm2)"| SHM["POSIX SHM t=s (0.13-0.30 ms; ping-pong on macOS Kitty)"]
+    FULL -->|"No (SSH, Rex, WezTerm)"| ZLIB["Hybrid libdeflate / 24-Slice Parallel RFC 1950 zlib (0.42 ms)"]
+    SC --> AW["Double-Buffered Async PTY Writer"]
+    AF --> AW
+    SHM --> AW
+    ZLIB --> AW
+```
+
 ## Status
 
 Software-framebuffer path only (`GetWindowSurface` / `UpdateWindowSurface`). No OpenGL, Vulkan, Metal, or GPU backends yet.
@@ -251,7 +307,9 @@ On macOS, `DYLD_LIBRARY_PATH=…/build/third_party/SDL` also works for apps that
 | `SDL_KITTY_HUD=1\|SPEC` | Show live glassmorphic performance HUD (`F12` toggles, `Shift+F12` cycles corners; `pos=top-right\|top-left\|bottom-left\|bottom-right;theme=tokyo\|catppuccin\|amber\|nord\|light`) |
 | `SDL_KITTY_CAPTURE_DIR=DIR` | Output directory for `F10` lossless PNG screenshots & `Shift+F10` MP4 video capture (default `~/Pictures/sdl-kitty`) |
 | `SDL_KITTY_OVERLAY=SPEC` | Translucent Geist-TTF HUD toast over any SDL app: `pos=bottom\|top\|center\|...;delay=0.3s;duration=30s;fade=0.6s;toggle=F1;file=/path;theme=tokyo\|amber\|nord\|light;text=Line 1\nLine 2` |
-| `SDL_KITTY_ASK_THEME` / `FONT_SIZE` / `FONT` | Customize `sdlk ask` & `sdlk progress` (`tokyo`, `catppuccin`, `nord`, `amber`, `light`; default embedded Geist font) |
+| `SDL_KITTY_ASK_THEME` / `STYLE` / `FONT_SIZE` / `FONT` | Customize `sdlk` widgets: 5 themes (`tokyo`, `catppuccin`, `nord`, `amber`, `light`), 6 UI styles (`mica`, `aqua`, `platinum`, `cube`, `minimal`, `neon`), default embedded Geist font |
+| `SDLK_CENTER=1` / `SDLK_FULLSCREEN=1` | Override default inline 1:1 physical Retina strip positioning for interactive `sdlk` widgets |
+| `SDL_KITTY_PINGPONG=0\|1` | Double-buffer image IDs (`i=1 <-> i=2`) on full `a=T` frames (auto-enabled on macOS Kitty) |
 | `SDL_KITTY_FB_MAX` / `FB_FIXED` | Cap or fix framebuffer size |
 | `SDL_KITTY_PLACE_ASPECT=1` | Letterbox the stretched FB in the pane, keeping its aspect ratio |
 | `SDL_KITTY_RESIZE_SETTLE_MS=N` | Refit after a resize only once the size has been still for N ms |
@@ -275,11 +333,11 @@ Profiles and more overrides: [docs/terminal-profiles.md](docs/terminal-profiles.
 
 ## Host notes (short)
 
-- **Kitty.app** — correctness oracle; prefer SHM + sparse `a=f`
-- **Ghostty ≥1.4 / tip** — SHM + `a=f` (100% Kitty graphics in 1.4.0); ≤1.3.1 needs full `a=T`
-- **Rex** — prefer direct/zlib; SHM often unsupported by the host
-- **WezTerm** — prefer zlib; FB cap 1280×720; sparse `a=f` not display-usable until ImageData.hash invalidate; set `enable_kitty_keyboard = true` in `wezterm.lua` (driver probes `CSI ? u` and warns otherwise)
-- **iTerm2** — SHM with full frames; no sparse `a=f`, so that probe is skipped (checked on 3.7.7)
+- **Ghostty ≥1.4 / tip** — full SHM + `a=f` dirty edits (100% Kitty graphics in 1.4.0); ≤1.3.1 uses full `a=T`
+- **Kitty** — full SHM + `a=f`; `sdlk` enables `SDL_KITTY_PINGPONG=1` on macOS OpenGL 4.1 for zero-flash SHM presents
+- **iTerm2 ≥3.7.7** — local SHM full frames (`~0.13 ms` presents verified on 3.7.9) and `o=z` over SSH; no sparse `a=f`
+- **Rex** — `o=z` parallel zlib + `a=f` dirty edits + `a=c` scroll-compose (`CSI 14t` pixel queries; 10 MiB storage cap)
+- **WezTerm** — `o=z` zlib (no macOS SHM `#8063`, no `a=f` display refresh `#8281`); set `enable_kitty_keyboard = true` in `wezterm.lua` for full game key press/release events
 
 ## License
 

@@ -7,7 +7,7 @@
 | App | SDL ABI | Command | Verified behavior |
 | --- | --- | --- | --- |
 | **MAME** | SDL2 / SDL3 | `sdlk mame robby` or `sdlk mame --hud mslug` | Tested across 10 arcade ROMs at 1920×1080 in Rex/Ghostty/Kitty: 60 fps, `F1` controls toast, `F12` live HUD, `F10` PNG capture |
-| **FFplay** (`ffmpeg`) | SDL2 (`sdl2-compat`) | `sdlk run ffplay -autoexit -an video.mp4` | Tested unmodified Homebrew `ffplay` through bundled `sdl2-compat` → `libSDL3` Kitty driver (46/46 frames clean exit, zero warnings) |
+| **FFplay** (`ffmpeg`) | SDL2 (`sdl2-compat`) | `sdlk play video.mp4` / `sdlk play webcam` / `sdlk play mandelbrot` | Tested unmodified Homebrew `ffplay` through bundled `sdl2-compat` → `libSDL3` Kitty driver (local MP4 with audio, live `avfoundation` webcam, 60 FPS procedural `lavfi` filters) |
 | **Dear ImGui** | SDL3 `SDL_Renderer` | `sdlk demo` → `imgui_sdlrenderer3` | 0.047 ms/f dirty present, -93% wire, full mouse + text input + OSC 52 clipboard |
 | **Nuklear** | SDL3 `SDL_Renderer` | `sdlk demo` → `nuklear_sdl3_renderer` | Software `SDL_Renderer` immediate-mode UI, `o=z` + `a=f` dirty edits |
 | **Bundled demos** | SDL3 | `sdlk demo` (`fireworks`, `mouse_paint`, `alpha_blit`, `dvd_sprite`, `sdlk ask`, `sdlk progress`) | Full RGBA/RGB software framebuffer, CSI-u keyboard, SGR mouse |
@@ -53,7 +53,7 @@ Tested with `SSH_CONNECTION` set and `TERM_PROGRAM` stripped (`TERM=xterm-256col
 # On the remote host (Linux x86_64/arm64 or macOS):
 curl -fsSL https://raw.githubusercontent.com/visionik/sdl-kitty/main/scripts/install.sh | sh
 
-# From your local Kitty / Ghostty / Rex / WezTerm:
+# From your local Kitty / Ghostty / Rex / WezTerm / iTerm2:
 ssh user@remote-host -t "sdlk demo"
-ssh user@remote-host -t "sdlk run --hud ffplay -an sample.mp4"
+ssh user@remote-host -t "sdlk play --hud sample.mp4"    # auto-mutes over SSH
 ```

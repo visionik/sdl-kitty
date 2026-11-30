@@ -66,14 +66,27 @@ GAME=$(printf '%s\n' \
 | `sdlk slider [opts] "Prompt"` | Liquid-gradient numeric slider (`--min`, `--max`, `--step`, `--value`, `--unit`) | Prints number to stdout; exit `0` or `255` |
 | `sdlk progress [opts] "Title"` | Dual liquid-gradient bars + live throughput sparkline (`rate <num> [unit]`) + vector log | Exit `0` (`done`), `1` (`error`), `255` (cancel) |
 
-## Themes, Live Switching & Environment
-Press **`Ctrl+T`** inside any interactive widget to cycle through all 5 themes live, and **`Ctrl+S`** to persist the chosen theme to `~/.config/sdl-kitty/env`.
+## UI Styles, Themes, Inline Strips & Live Switching
 
-Set `--theme NAME` or `SDL_KITTY_ASK_THEME=NAME` to any of:
+Every interactive widget flows **inline directly below your terminal text at exact 1:1 physical Retina pixels** without wiping scrollback (reclaiming only its strip on exit; set `SDLK_CENTER=1` or `SDLK_FULLSCREEN=1` to center or fullscreen).
+
+Press **`Ctrl+Y`** inside any interactive widget to live-cycle **6 orthogonal UI design languages**, **`Ctrl+T`** to live-cycle **5 color themes**, and **`Ctrl+S`** to persist both to `~/.config/sdl-kitty/env`:
+
+![6 live-switchable sdlk UI styles: Mica, Aqua, Platinum, Cube, Minimal, and Neon](assets/styles-showcase.png)
+
+### 6 UI Styles (`--style NAME`, `SDL_KITTY_ASK_STYLE`, `sdlk config set style`)
+- `mica` *(default)* — crisp Fluent/Mica chrome, right `— □ ×` caption strip, short left accent pill on focus rows, 5px beveled buttons
+- `aqua` — translucent Liquid Glass sheet over an 18-ring Gaussian aurora bokeh backdrop, 3 left colored traffic-light dots, liquid pill CTA
+- `platinum` — classic 90s desktop chrome with 6-line titlebar pinstripes, close/zoom/collapse boxes, sunken 3D well, double-ringed default button, barber-pole progress bar
+- `cube` — workstation chrome with solid jet-black titlebar (`_` miniaturize, `×` close), sharp 0px chiseled bevels, return-key `↩` mark on primary CTA
+- `minimal` — Swiss / Dieter Rams editorial layout with zero chrome, hairline rules, and bare typographic shortcuts
+- `neon` — perspective floor grid, scanlines, 45° chamfered octagonal HUD, 3-pass additive bloom, corner targeting brackets, diamond reticle
+
+### 5 Color Themes (`--theme NAME`, `SDL_KITTY_ASK_THEME`, `sdlk config set theme`)
 - `tokyo` *(default — midnight indigo + periwinkle/cyan)*
 - `catppuccin` *(Mocha — dark slate + mauve/sky)*
 - `nord` *(polar night + frost/aurora)*
 - `amber` *(warm obsidian + amber/gold)*
-- `light` *(crisp macOS-style light surface + royal/sky)*
+- `light` *(crisp light surface + royal/sky)*
 
 Override font via `SDL_KITTY_ASK_FONT=/path/to/font.ttf` or pixel size via `SDL_KITTY_ASK_FONT_SIZE=28`.
