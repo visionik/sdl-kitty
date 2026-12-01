@@ -87,5 +87,9 @@ if(Python3_FOUND)
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tests/kitty_sdlk_widgets_test.py"
               "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:sdl_kitty_ask>")
     set_tests_properties(kitty_sdlk_widgets_test PROPERTIES TIMEOUT 150)
+    add_test(NAME kitty_e2e_matrix_test
+      COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tests/kitty_e2e_matrix_test.py"
+              "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:sdl_kitty_ask>")
+    set_tests_properties(kitty_e2e_matrix_test PROPERTIES TIMEOUT 120)
   endif()
 endif()
