@@ -749,9 +749,29 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
 def test_accretive_cli(repo_root: str) -> None:
     sdlk = os.path.join(repo_root, "scripts", "sdlk")
 
-    # 10. Structured --json outputs + fixes[] + run --timeout
+    # 10. Structured --json outputs + fixes[] + run --timeout + AX introspection (styles/facts/schema/version)
     doc = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], text=True))
     assert doc["lib_sdl3"]["ok"] is True and isinstance(doc["fixes"], list), doc
+    assert "tmux" in doc["terminal"] and "split_backend" in doc["terminal"], doc["terminal"]
+
+    styles_j = json.loads(subprocess.check_output([sdlk, "styles", "--json"], text=True))
+    assert len(styles_j["styles"]) == 20 and len(styles_j["themes"]) == 6, styles_j
+
+    facts_j = json.loads(subprocess.check_output([sdlk, "facts", "--json"], text=True))
+    assert facts_j["ok"] is True and len(facts_j["terminals"]) >= 8, facts_j
+    facts_rex = json.loads(subprocess.check_output([sdlk, "facts", "--terminal", "rex", "--json"], text=True))
+    assert facts_rex["ok"] is True and facts_rex["terminals"][0]["name"].lower() == "rex", facts_rex
+    assert facts_rex["terminals"][0]["kitty"]["storage_bytes"] == 10000000, facts_rex
+    facts_bad = subprocess.run([sdlk, "facts", "--terminal", "nonexistent-term", "--json"], capture_output=True, text=True)
+    assert facts_bad.returncode == 2 and json.loads(facts_bad.stdout)["ok"] is False, facts_bad.stdout
+    facts_txt = subprocess.check_output([sdlk, "facts"], text=True)
+    assert "TERMINAL" in facts_txt and "10MB" in facts_txt, facts_txt
+
+    schema_j = json.loads(subprocess.check_output([sdlk, "schema"], text=True))
+    assert schema_j["schema_version"] == "1.0" and "chart" in schema_j["commands"] and len(schema_j["styles"]) == 20, schema_j
+
+    ver_j = json.loads(subprocess.check_output([sdlk, "version", "--json"], text=True))
+    assert ver_j["name"] == "sdlk" and bool(ver_j["version"]), ver_j
 
     demos = json.loads(subprocess.check_output([sdlk, "demo", "--list", "--json"], text=True))
     assert len(demos["demos"]) >= 10, demos
