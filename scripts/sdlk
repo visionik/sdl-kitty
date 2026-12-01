@@ -2509,7 +2509,11 @@ cmd_demo() {
 
   export_sdl_env
   case "$name" in
-    imgui|imgui_sdlrenderer3|nuklear|nuklear_sdl3_renderer)
+    imgui|imgui_sdlrenderer3)
+      export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
+      export SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-0}"
+      ;;
+    nuklear|nuklear_sdl3_renderer)
       export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
       ;;
   esac
