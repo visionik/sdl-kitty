@@ -3135,7 +3135,6 @@ static float draw_keycap(ImDrawList *dl, ImFont *font, float font_sz,
 
     if (g_ui_style == UiStyle::Omarchy) {
         const ImVec4 om_c1 = theme.is_light ? rgb_hex(0xD20F39) : rgb_hex(0xF7768E);
-        const ImVec4 om_c2 = theme.is_light ? rgb_hex(0x8839EF) : rgb_hex(0xBB9AF7);
         const ImVec4 bg = highlighted ? with_alpha(om_c1, theme.is_light ? 0.18f : 0.22f)
                                       : (theme.is_light ? rgb_hex(0xE6E0EE) : rgb_hex(0x221E33));
         const ImVec4 bd = highlighted ? om_c1 : (theme.is_light ? rgb_hex(0xB3A5C9) : rgb_hex(0x493D66));
@@ -6022,7 +6021,6 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
             for (size_t k = 0; k < vis.size(); ++k) {
                 const int g = vis[k].global_idx;
-                const AskOption &opt = cfg.options[(size_t)g];
                 const bool is_sel = selected[(size_t)g];
                 const bool is_foc = (g == focus_global);
                 const float h = row_h[k];

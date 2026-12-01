@@ -43,6 +43,7 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                            SDL_Window *window, SDL_Renderer *renderer,
                            ImFont *base_font, float font_size)
 {
+    (void)window;
     const int orig_style_idx = g_ui_style_idx;
     int cur_era = 0;
     for (int i = 0; i < kNumStyles; ++i) {

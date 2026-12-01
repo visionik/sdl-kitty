@@ -707,7 +707,6 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const Uint64 now_ms = SDL_GetTicks();
         const float dt = clampf((float)(now_ms - last_tick_ms) / 1000.0f, 0.001f, 0.1f);
         last_tick_ms = now_ms;
-        const float now_sec = (float)now_ms * 0.001f;
         bool any_animating = false;
 
         ImGui_ImplSDLRenderer3_NewFrame();
@@ -1324,7 +1323,6 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float pad_x = clampf(cw * 0.028f, 18.0f, 32.0f);
         const float pad_y = clampf(ch * 0.028f, 14.0f, 26.0f);
         const float ix0 = cmin.x + pad_x, ix1 = cmax.x - pad_x;
-        const float iw = ix1 - ix0;
         float y = cmin.y + pad_y;
 
         /* Header */
