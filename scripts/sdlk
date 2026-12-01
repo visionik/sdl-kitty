@@ -3502,6 +3502,158 @@ EOF
   esac
 }
 
+cmd_styles() {
+  local theme="" ui_style=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk styles [--theme NAME] [--style NAME]
+
+Launch the interactive 60 FPS OS Time Machine (1968–2026) to preview all 20
+UI styles & era-authentic fonts live. Press A/Space for Auto-Tour, Left/Right
+or T to cycle color themes, and Enter to save your chosen style as default.
+EOF
+        return 0
+        ;;
+      --theme)            theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)          theme="${1#--theme=}"; shift ;;
+      --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)          ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)       ui_style="${1#--ui-style=}"; shift ;;
+      *)                  shift ;;
+    esac
+  done
+
+  if can_use_gui_widget; then
+    local sargs=(--styles)
+    [ -n "$theme" ] && sargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && sargs+=(--style "$ui_style")
+    local out_file rc=0
+    out_file="$(mktemp 2>/dev/null || mktemp -t sdlk-styles-out)"
+    run_imgui_panel "styles" "${sargs[@]}" --out "$out_file" "OS Time Machine" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$out_file" ]; then
+      cat "$out_file"
+    fi
+    rm -f "$out_file"
+    return "$rc"
+  fi
+  printf '%s\n' "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy"
+}
+
+cmd_chart() {
+  local in_file="" sep="," title="" subtitle="" unit="" theme="" ui_style=""
+  local chart_type="auto" static_print=0 live_mode=0 demo_mode=0
+  local smooth_opt="" latest_opt="" win_pts=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: cat data.csv | sdlk chart [OPTIONS] ["Title"]
+       sdlk chart [--live] [--style scope|lcars|omarchy|tufte|...]
+
+Render interactive 60 FPS Retina charts (Area, Line, Bar, Histogram) in any of
+the 20 UI styles & 6 themes. Reads CSV, TSV, JSON arrays, `label value` pairs,
+or plain numbers from stdin or --file; runs a live multi-series demo when no
+input is piped.
+
+Options:
+  --area | --line | --bar | --hist   Select chart type (default: auto)
+  --type TYPE                        auto|area|line|bar|hist
+  --live                             Stream incoming lines live at 60 FPS
+  --smooth / --no-smooth             Smooth conveyor scroll for incoming points (default: on)
+  --latest-point / --no-latest-point Highlight & badge newest incoming point (default: on)
+  --window N                         Rolling window size in live mode (default: 60)
+  --demo                             Use built-in multi-series telemetry demo
+  --file PATH                        Read input data from file
+  --separator CHAR                   Field delimiter (default: auto / ',')
+  --unit STR                         Y-axis unit suffix (e.g. ms, %, MB)
+  --title STR / --subtitle STR       Chart header & subtitle
+  --print / --static                 Render one Retina chart inline & exit
+  --style NAME / --theme NAME        Choose UI style & color theme
+EOF
+        return 0
+        ;;
+      --area)              chart_type="area"; shift ;;
+      --line)              chart_type="line"; shift ;;
+      --bar)               chart_type="bar"; shift ;;
+      --hist|--histogram)  chart_type="hist"; shift ;;
+      -t|--type)           chart_type="${2:-auto}"; shift; [ $# -gt 0 ] && shift ;;
+      --type=*)            chart_type="${1#--type=}"; shift ;;
+      --live)              live_mode=1; shift ;;
+      --smooth|--smooth-scroll)       smooth_opt="--smooth"; shift ;;
+      --no-smooth|--no-smooth-scroll) smooth_opt="--no-smooth"; shift ;;
+      --latest-point|--new-point)     latest_opt="--latest-point"; shift ;;
+      --no-latest-point|--no-new-point) latest_opt="--no-latest-point"; shift ;;
+      --window)            win_pts="${2:-60}"; shift; [ $# -gt 0 ] && shift ;;
+      --window=*)          win_pts="${1#--window=}"; shift ;;
+      --demo)              demo_mode=1; shift ;;
+      -f|--file)           in_file="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --file=*)            in_file="${1#--file=}"; shift ;;
+      -s|--separator)      sep="${2:-,}"; shift; [ $# -gt 0 ] && shift ;;
+      --separator=*)       sep="${1#--separator=}"; shift ;;
+      --unit)              unit="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --unit=*)            unit="${1#--unit=}"; shift ;;
+      --title|--header)    title="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --title=*|--header=*) title="${1#*=}"; shift ;;
+      --subtitle)          subtitle="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --subtitle=*)        subtitle="${1#--subtitle=}"; shift ;;
+      -p|--print|--static) static_print=1; shift ;;
+      --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --theme=*)           theme="${1#--theme=}"; shift ;;
+      --style|--ui-style)  ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --style=*)           ui_style="${1#--style=}"; shift ;;
+      --ui-style=*)        ui_style="${1#--ui-style=}"; shift ;;
+      -*)                  shift ;;
+      *)                   [ -z "$title" ] && title="$1"; shift ;;
+    esac
+  done
+
+  [ -z "$title" ] && title="Telemetry Chart"
+  local tmp_in="" pump_pid=""
+  if [ "$demo_mode" -eq 0 ] && [ -z "$in_file" ] && [ ! -t 0 ]; then
+    tmp_in="$(mktemp 2>/dev/null || mktemp -t sdlk-chart-in)"
+    if [ "$live_mode" -eq 1 ]; then
+      exec 3<&0
+      cat <&3 >"$tmp_in" 2>/dev/null &
+      pump_pid=$!
+      disown "$pump_pid" 2>/dev/null || true
+      exec 3<&-
+    else
+      cat >"$tmp_in"
+    fi
+    in_file="$tmp_in"
+  fi
+
+  if can_use_gui_widget; then
+    local cargs=(--chart --chart-type "$chart_type" --separator "$sep")
+    [ -n "$in_file" ] && cargs+=(--input-file "$in_file")
+    [ -n "$unit" ] && cargs+=(--unit "$unit")
+    [ -n "$subtitle" ] && cargs+=(--subtitle "$subtitle")
+    [ -n "$theme" ] && cargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && cargs+=(--style "$ui_style")
+    [ "$live_mode" -eq 1 ] && cargs+=(--live)
+    [ -n "$smooth_opt" ] && cargs+=("$smooth_opt")
+    [ -n "$latest_opt" ] && cargs+=("$latest_opt")
+    [ -n "$win_pts" ] && cargs+=(--window "$win_pts")
+    [ "$demo_mode" -eq 1 ] && cargs+=(--demo)
+    local rc=0
+    if [ "$static_print" -eq 1 ]; then
+      run_imgui_inline_card 20 "${cargs[@]}" --static "$title" || rc=$?
+    else
+      run_imgui_panel "chart" "${cargs[@]}" "$title" || rc=$?
+    fi
+    [ -n "$pump_pid" ] && kill "$pump_pid" 2>/dev/null || true
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  [ -n "$pump_pid" ] && kill "$pump_pid" 2>/dev/null || true
+  [ -n "$in_file" ] && [ -f "$in_file" ] && cat "$in_file"
+  [ -n "$tmp_in" ] && rm -f "$tmp_in"
+  return 0
+}
+
 cmd_write() {
   local header="Write" subtitle="" placeholder="" value="" theme="" ui_style="" char_limit=0 show_ln=0
   while [ $# -gt 0 ]; do
@@ -4616,8 +4768,8 @@ Keys (short aliases or raw SDL_*/SDLK_* env vars):
   roms-dir     SDLK_ROMS_DIR (override default ROM download/scan dir)
   snap-dir     SDLK_MAME_SNAP_DIR (MAME artwork/snapshots directory)
   mame         SDLK_MAME_BIN (path to MAME binary)
-  theme        SDL_KITTY_ASK_THEME (tokyo|catppuccin|nord|amber|light)
-  style        SDL_KITTY_ASK_STYLE (mica|aqua|platinum|cube|minimal|neon)
+  theme        SDL_KITTY_ASK_THEME (tokyo|catppuccin|nord|amber|light|omarchy)
+  style        SDL_KITTY_ASK_STYLE (mica|aqua|platinum|cube|minimal|neon|beos|teenage|brutal|lcars|sgi|eink|motif|blueprint|scope|amiga|win95|tufte|gem|omarchy)
   hud          SDL_KITTY_HUD (1 or pos=...,theme=...)
   transmit     SDL_KITTY_TRANSMIT (shm|zlib|direct)
   zlib-level   SDL_KITTY_ZLIB_LEVEL (1..9)
@@ -4654,13 +4806,13 @@ EOF
       fi
       if [ "$envk" = "SDL_KITTY_ASK_THEME" ]; then
         case "$val" in
-          tokyo|catppuccin|nord|amber|light) ;;
-          *) err "Invalid theme '${val}' (choose: tokyo, catppuccin, nord, amber, light)"; return 2 ;;
+          tokyo|catppuccin|nord|amber|light|omarchy) ;;
+          *) err "Invalid theme '${val}' (choose: tokyo, catppuccin, nord, amber, light, omarchy)"; return 2 ;;
         esac
       elif [ "$envk" = "SDL_KITTY_ASK_STYLE" ]; then
         case "$val" in
-          mica|aqua|platinum|cube|minimal|neon|modern|classic|glass) ;;
-          *) err "Invalid style '${val}' (choose: mica, aqua, platinum, cube, minimal, neon)"; return 2 ;;
+          mica|aqua|platinum|cube|minimal|neon|beos|teenage|brutal|lcars|sgi|eink|motif|blueprint|scope|amiga|win95|tufte|gem|omarchy|modern|classic|glass|haiku|braun|op1|irix|playdate|cde|cad|crt|workbench|chicago|atari|hyprland) ;;
+          *) err "Invalid style '${val}' (choose: mica, aqua, platinum, cube, minimal, neon, beos, teenage, brutal, lcars, sgi, eink, motif, blueprint, scope, amiga, win95, tufte, gem, omarchy)"; return 2 ;;
         esac
       fi
       set_config_env_var "$envk" "$val"
@@ -5701,16 +5853,16 @@ _sdlk_completions() {
       if [ "$COMP_CWORD" -eq 2 ]; then
         COMPREPLY=( $(compgen -W "choose filter confirm input write spin file table pager format style join log version" -- "$cur") )
       elif [ "$prev" = "--theme" ]; then
-        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light omarchy" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -- "$cur") )
       fi
       ;;
     file|table|write|pager|format|style|join|input|slider|spin)
       if [ "$prev" = "--theme" ]; then
-        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light omarchy" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -- "$cur") )
       elif [ "$cmd" = "file" ]; then
         COMPREPLY=( $(compgen -W "--all --directory --file --cursor --height --theme --style" -- "$cur") )
       elif [ "$cmd" = "table" ]; then
@@ -5746,18 +5898,18 @@ _sdlk_completions() {
       ;;
     ask)
       if [ "$prev" = "--theme" ]; then
-        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light omarchy" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "--multi --limit --selected --print --json --stdin --filter --default --out --subtitle --preview --theme --style --tab" -- "$cur") )
       fi
       ;;
     confirm)
       if [ "$prev" = "--theme" ]; then
-        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light omarchy" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -- "$cur") )
       elif [ "$prev" = "--default" ]; then
         COMPREPLY=( $(compgen -W "yes no" -- "$cur") )
       else
@@ -5766,9 +5918,9 @@ _sdlk_completions() {
       ;;
     progress)
       if [ "$prev" = "--theme" ]; then
-        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light omarchy" -- "$cur") )
       elif [ "$prev" = "--style" ] || [ "$prev" = "--ui-style" ]; then
-        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "--indeterminate --wait --auto-close --feed --subtitle --theme --style --font-size" -- "$cur") )
       fi
@@ -5785,9 +5937,9 @@ _sdlk_completions() {
       elif [ "$COMP_CWORD" -eq 3 ]; then
         COMPREPLY=( $(compgen -W "rompath roms-dir snap-dir mame theme style hud transmit zlib-level font-size" -- "$cur") )
       elif [ "$prev" = "theme" ]; then
-        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light" -- "$cur") )
+        COMPREPLY=( $(compgen -W "tokyo catppuccin nord amber light omarchy" -- "$cur") )
       elif [ "$prev" = "style" ]; then
-        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon" -- "$cur") )
+        COMPREPLY=( $(compgen -W "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -- "$cur") )
       elif [ "$prev" = "transmit" ]; then
         COMPREPLY=( $(compgen -W "shm zlib direct" -- "$cur") )
       fi
@@ -5868,6 +6020,8 @@ _sdlk() {
       ;;
     file)    _values 'file' --all --directory --file --cursor --height --theme --style ;;
     table)   _values 'table' --separator --file --print --return-column --height --theme --style ;;
+    styles|gallery) _values 'styles' --theme --style ;;
+    chart|plot) _values 'chart' --area --line --bar --hist --type --live --demo --file --separator --unit --title --subtitle --print --static --theme --style ;;
     write)   _values 'write' --header --placeholder --value --char-limit --show-line-numbers --theme --style ;;
     pager)   _values 'pager' --show-line-numbers --title --theme --style ;;
     format)  _values 'format' --type --language --ansi --retina --theme --style ;;
@@ -5892,9 +6046,9 @@ _sdlk() {
       elif (( CURRENT == 4 )); then
         _values 'key' rompath roms-dir snap-dir mame theme style hud transmit zlib-level font-size
       elif [[ "$words[4]" == "theme" ]]; then
-        _values 'theme' tokyo catppuccin nord amber light
+        _values 'theme' tokyo catppuccin nord amber light omarchy
       elif [[ "$words[4]" == "style" ]]; then
-        _values 'style' mica aqua platinum cube minimal neon
+        _values 'style' mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy
       elif [[ "$words[4]" == "transmit" ]]; then
         _values 'transmit' shm zlib direct
       fi
@@ -5960,16 +6114,16 @@ complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l default -a "yes no"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l yes-label -d "Custom Yes label"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l no-label -d "Custom No label"
 complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l json -d "Emit structured JSON confirmation"
-complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
-complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l style -a "mica aqua platinum cube minimal neon" -d "Card UI style"
-complete -c sdlk -n "__fish_seen_subcommand_from ask" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
-complete -c sdlk -n "__fish_seen_subcommand_from ask" -l style -a "mica aqua platinum cube minimal neon" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l theme -a "tokyo catppuccin nord amber light omarchy" -d "Card color theme"
+complete -c sdlk -n "__fish_seen_subcommand_from confirm" -l style -a "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l theme -a "tokyo catppuccin nord amber light omarchy" -d "Card color theme"
+complete -c sdlk -n "__fish_seen_subcommand_from ask" -l style -a "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l indeterminate -d "Sliding comet bar until percentage arrives"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l wait -d "Keep card open until Close/Esc"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l auto-close -d "Auto-close delay in ms"
 complete -c sdlk -n "__fish_seen_subcommand_from progress" -l feed -d "Read protocol from file or FIFO"
-complete -c sdlk -n "__fish_seen_subcommand_from progress" -l theme -a "tokyo catppuccin nord amber light" -d "Card color theme"
-complete -c sdlk -n "__fish_seen_subcommand_from progress" -l style -a "mica aqua platinum cube minimal neon" -d "Card UI style"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l theme -a "tokyo catppuccin nord amber light omarchy" -d "Card color theme"
+complete -c sdlk -n "__fish_seen_subcommand_from progress" -l style -a "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy" -d "Card UI style"
 complete -c sdlk -n "__fish_seen_subcommand_from run" -l timeout -d "Stop child after N seconds"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l json -d "Emit JSON env map"
 complete -c sdlk -n "__fish_seen_subcommand_from env" -l fish -d "Emit fish set -gx exports"
@@ -6010,6 +6164,8 @@ main() {
     slider)             cmd_slider "$@" ;;
     file)               cmd_file "$@" ;;
     table)              cmd_table "$@" ;;
+    styles|gallery)     cmd_styles "$@" ;;
+    chart|plot)         cmd_chart "$@" ;;
     pager)              cmd_pager "$@" ;;
     format)             cmd_format "$@" ;;
     style)              cmd_style "$@" ;;
@@ -6034,7 +6190,7 @@ main() {
     *)
       err "Unknown command: ${cmd}"
       local guess=""
-      guess="$(suggest_closest "$cmd" mame mame-roms demo play ask confirm input write slider file table pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
+      guess="$(suggest_closest "$cmd" mame mame-roms demo play ask confirm input write slider file table styles chart pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
       if [ -n "$guess" ]; then
         info "Did you mean: ${C_BOLD}sdlk ${guess}${C_RESET} ?" >&2
       else

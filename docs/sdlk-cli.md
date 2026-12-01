@@ -18,6 +18,8 @@
 | `producer \| sdlk progress [opts] "Title"` | Render a live inline Retina progress card (`--indeterminate` comet bar, sparkline, ETA, 2000-line timestamped log, `--theme`, `--style`) |
 | `sdlk progress [opts] ["Title"] -- <cmd...>` | Wrap any command in a live progress card (auto-parses CMake/Ninja/CTest/`%`; exact exit code; plain passthrough outside Kitty) |
 | `sdlk gum <subcmd> ...` | 100% standalone Retina drop-in for all 14 Charm `gum` subcommands (`alias gum='sdlk gum'`) |
+| `sdlk styles` | Interactive OS Time Machine (1968–2026) to browse, auto-tour (`A`/`Space`), and save any of the 20 UI styles |
+| `sdlk chart [opts] ["Title"]` | Pipable Retina Area/Line/Bar/Histogram charts (`--live`, `--type`, `--unit`, `--smooth`/`--no-smooth`, `--latest-point`/`--no-latest-point`, `--window N`, `--print`/`--static`) |
 | `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
 | `sdlk env [--json\|--fish]` | Print `SDL_*` / `DYLD_LIBRARY_PATH` exports (`eval "$(sdlk env)"`) |
 | `sdlk config [show\|get\|set\|unset\|path]` | Persist defaults to `~/.config/sdl-kitty/env.sh` (auto-loaded; explicit env overrides) |
@@ -32,8 +34,8 @@
 ```bash
 sdlk config set rompath "/path/to/MAME ROMs (merged)"
 sdlk config set snap-dir "/path/to/mame/snap"
-sdlk config set theme catppuccin        # tokyo | catppuccin | nord | amber | light
-sdlk config set style aqua              # mica | aqua | platinum | cube | minimal | neon
+sdlk config set theme omarchy           # tokyo | catppuccin | nord | amber | light | omarchy
+sdlk config set style omarchy           # 20 styles: mica, aqua, platinum, cube, minimal, neon, beos, teenage, brutal, lcars, sgi, eink, motif, blueprint, scope, amiga, win95, tufte, gem, omarchy
 sdlk config show --json
 ```
 
@@ -99,4 +101,6 @@ sdlk run --timeout 3 ./my-sdl3-smoke-test
 
 - **In `sdlk` / `sdlk ask`:** `↑`/`↓` or `j`/`k` move, `PageUp`/`PageDown` (±5), `Home`/`End` or `g`/`G` top/bottom, `Tab` or `h`/`l` switch tabs, `/` fuzzy filter, `1`–`9` quick pick, `Space` toggle / `Ctrl+A` select all visible / `Ctrl+D` clear all (`--multi`), `Ctrl+Y` cycle UI style, `Ctrl+T` cycle theme, `Ctrl+S` save style + theme, `Enter` confirm, `Esc` cancel.
 - **In `sdlk progress`:** `↑`/`↓` or `j`/`k` / `PageUp`/`PageDown` / `g`/`G` scroll the 2,000-line Activity Log (scrolling up pauses auto-follow; `End`/`G` resumes follow), `Ctrl+Y` cycle UI style, `Ctrl+T` cycle theme, `Ctrl+S` save style + theme, `Esc` cancel.
+- **In `sdlk styles`:** `↑`/`↓` or `j`/`k` browse eras (1968–2026), `A` or `Space` toggle Auto-Tour, `←`/`→` or `T` cycle theme, `Enter` save & apply, `Esc`/`q` quit.
+- **In `sdlk chart`:** `1`–`4` switch Area / Line / Bar / Histogram+p95, `M` toggle smooth conveyor scrolling, `P` toggle live lead beacon + edge tag, mouse hover for crosshair readout, `Ctrl+Y` style, `Ctrl+T` theme, `Ctrl+S` save, `Esc`/`q`/`Enter` quit.
 - **In every SDL app (`sdlk mame` / `sdlk demo` / `sdlk run`):** `F12` toggle live HUD, `Shift+F12` cycle HUD corner, `F10` lossless PNG screenshot (`SDL_KITTY_CAPTURE_DIR`), `Shift+F10` record MP4, `F1` toggle help overlay.
