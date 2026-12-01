@@ -13,6 +13,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -449,6 +452,152 @@ static void apply_sdl_kitty_theme(int theme_idx, int style_idx, float scale, ImV
     }
 }
 
+struct DemoEraFonts {
+    ImFont *sans      = nullptr;
+    ImFont *serif     = nullptr;
+    ImFont *mono      = nullptr;
+    ImFont *retro     = nullptr;
+    ImFont *condensed = nullptr;
+    ImFont *bold      = nullptr;
+    const char *sans_name      = "Geist Sans";
+    const char *serif_name     = "Geist Sans";
+    const char *mono_name      = "Geist Sans";
+    const char *retro_name     = "Geist Sans";
+    const char *condensed_name = "Geist Sans";
+    const char *bold_name      = "Geist Sans";
+};
+
+static ImFont *try_load_demo_font(ImGuiIO &io, float px, const char *const *paths,
+                                  const char *const *names, const char *&out_name)
+{
+#ifndef _WIN32
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    cfg.PixelSnapH = true;
+    for (int i = 0; paths[i] != nullptr; ++i) {
+        if (access(paths[i], R_OK) == 0) {
+            ImFont *f = io.Fonts->AddFontFromFileTTF(paths[i], px, &cfg);
+            if (f) {
+                out_name = names[i];
+                return f;
+            }
+        }
+    }
+#else
+    (void)io; (void)px; (void)paths; (void)names; (void)out_name;
+#endif
+    return nullptr;
+}
+
+static void init_demo_era_fonts(ImGuiIO &io, ImFont *base_font, float base_px, DemoEraFonts &ef)
+{
+    ef.sans = base_font;
+    static const char *const kSerifPaths[] = {
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Charter.ttc",
+        "/System/Library/Fonts/Palatino.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        nullptr
+    };
+    static const char *const kSerifNames[] = {
+        "Georgia Serif", "Charter Serif", "Palatino Serif", "DejaVu Serif", "Liberation Serif"
+    };
+    static const char *const kMonoPaths[] = {
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        nullptr
+    };
+    static const char *const kMonoNames[] = {
+        "SF Mono", "Menlo Mono", "JetBrains Mono", "JetBrains Mono", "DejaVu Mono"
+    };
+    static const char *const kRetroPaths[] = {
+        "/System/Library/Fonts/Supplemental/Andale Mono.ttf",
+        "/System/Library/Fonts/Supplemental/Courier New Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        nullptr
+    };
+    static const char *const kRetroNames[] = {
+        "Andale Mono", "Courier Bold", "DejaVu Mono Bold"
+    };
+    static const char *const kCondPaths[] = {
+        "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf",
+        "/System/Library/Fonts/Avenir Next Condensed.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
+        nullptr
+    };
+    static const char *const kCondNames[] = {
+        "DIN Condensed", "Avenir Condensed", "DejaVu Condensed"
+    };
+    static const char *const kBoldPaths[] = {
+        "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Futura.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        nullptr
+    };
+    static const char *const kBoldNames[] = {
+        "DIN Bold", "Futura Bold", "DejaVu Bold"
+    };
+
+    ef.serif     = try_load_demo_font(io, base_px * 1.02f, kSerifPaths, kSerifNames, ef.serif_name);
+    ef.mono      = try_load_demo_font(io, base_px * 0.94f, kMonoPaths,  kMonoNames,  ef.mono_name);
+    ef.retro     = try_load_demo_font(io, base_px * 0.94f, kRetroPaths, kRetroNames, ef.retro_name);
+    ef.condensed = try_load_demo_font(io, base_px * 1.12f, kCondPaths,  kCondNames,  ef.condensed_name);
+    ef.bold      = try_load_demo_font(io, base_px * 1.00f, kBoldPaths,  kBoldNames,  ef.bold_name);
+}
+
+static ImFont *font_for_demo_style(int style_idx, const DemoEraFonts &ef, const char **out_label)
+{
+    switch (style_idx) {
+    case 11: /* eink */
+    case 17: /* tufte */
+        if (ef.serif) { if (out_label) *out_label = ef.serif_name; return ef.serif; }
+        break;
+    case 9: /* lcars */
+        if (ef.condensed) { if (out_label) *out_label = ef.condensed_name; return ef.condensed; }
+        break;
+    case 8: /* brutal */
+        if (ef.bold) { if (out_label) *out_label = ef.bold_name; return ef.bold; }
+        break;
+    case 5:  /* neon */
+    case 15: /* amiga */
+    case 18: /* gem */
+        if (ef.retro) { if (out_label) *out_label = ef.retro_name; return ef.retro; }
+        if (ef.mono)  { if (out_label) *out_label = ef.mono_name;  return ef.mono; }
+        break;
+    case 7:  /* teenage */
+    case 13: /* blueprint */
+    case 14: /* scope */
+    case 19: /* omarchy */
+        if (ef.mono) { if (out_label) *out_label = ef.mono_name; return ef.mono; }
+        break;
+    default:
+        break;
+    }
+    if (out_label) *out_label = ef.sans_name;
+    return ef.sans;
+}
+
+static std::string detect_host_terminal_label()
+{
+    const char *tp = std::getenv("TERM_PROGRAM");
+    if (tp && tp[0]) {
+        if (std::strcmp(tp, "rex") == 0) return "Rex";
+        if (std::strcmp(tp, "ghostty") == 0) return "Ghostty";
+        if (std::strcmp(tp, "kitty") == 0) return "Kitty";
+        if (std::strcmp(tp, "iTerm.app") == 0) return "iTerm2";
+        return std::string(tp);
+    }
+    const char *term = std::getenv("TERM");
+    if (term && std::strstr(term, "kitty")) return "Kitty";
+    if (term && std::strstr(term, "ghostty")) return "Ghostty";
+    return "Terminal";
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -495,12 +644,15 @@ int main(int argc, char **argv)
     SDL_ShowWindow(window);
 
     // On Kitty/terminal backends SDL_GetDisplayContentScale returns 1.0 even on
-    // 2x Retina terminal panes; derive crisp HiDPI UI scale from actual output width.
+    // 2x Retina terminal panes; derive crisp HiDPI UI scale from actual output size.
     int out_w = 0, out_h = 0;
     SDL_GetRenderOutputSize(renderer, &out_w, &out_h);
-    if (main_scale <= 1.05f && out_w >= 1500) {
-        main_scale = (float)out_w / 1150.0f;
-        if (main_scale > 2.0f) main_scale = 2.0f;
+    if (main_scale <= 1.05f && (out_w >= 1400 || out_h >= 1400)) {
+        float sx = (float)out_w / 1120.0f;
+        float sy = (float)out_h / 1120.0f;
+        main_scale = (sx > sy) ? sx : sy;
+        if (main_scale < 1.25f) main_scale = 1.25f;
+        if (main_scale > 2.0f)  main_scale = 2.0f;
     }
 
     IMGUI_CHECKVERSION();
@@ -511,30 +663,55 @@ int main(int argc, char **argv)
     io.IniFilename = nullptr;
     io.MouseDrawCursor = true;
 
+    const float base_font_px = 17.0f * main_scale;
     ImVec4 clear_color = ImVec4(0.05f, 0.06f, 0.11f, 1.00f);
-    apply_sdl_kitty_theme(theme_idx, style_idx, main_scale, clear_color);
 
     ImFontConfig fcfg;
     fcfg.OversampleH = 2;
     fcfg.OversampleV = 2;
-    if (!io.Fonts->AddFontFromMemoryCompressedTTF(
-            GeistRegular_compressed_data, (int)GeistRegular_compressed_size,
-            17.0f * main_scale, &fcfg))
+    fcfg.PixelSnapH = true;
+    ImFont *base_font = io.Fonts->AddFontFromMemoryCompressedTTF(
+        GeistRegular_compressed_data, (int)GeistRegular_compressed_size,
+        base_font_px, &fcfg);
+    if (!base_font)
     {
-        io.Fonts->AddFontDefaultVector(&fcfg);
+        base_font = io.Fonts->AddFontDefaultVector(&fcfg);
     }
-    ImGui::GetStyle().FontScaleDpi = 1.0f;
-    ImGui::GetStyle().FontSizeBase = 17.0f * main_scale;
+    DemoEraFonts era_fonts;
+    init_demo_era_fonts(io, base_font, base_font_px, era_fonts);
+    const char *active_font_label = era_fonts.sans_name;
+
+    auto sync_theme_style_font = [&]() {
+        apply_sdl_kitty_theme(theme_idx, style_idx, main_scale, clear_color);
+        ImFont *f = font_for_demo_style(style_idx, era_fonts, &active_font_label);
+        if (f) {
+            io.FontDefault = f;
+        }
+        ImGui::GetStyle().FontScaleDpi = 1.0f;
+        ImGui::GetStyle().FontSizeBase = base_font_px;
+    };
+    sync_theme_style_font();
+
+    const std::string host_term = detect_host_terminal_label();
 
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
     bool show_demo_window = true;
     bool show_another_window = false;
+    bool auto_cycle_styles = false;
+    Uint64 last_cycle_ms = SDL_GetTicks();
     bool done = false;
 
     while (!done)
     {
+        const Uint64 now_ms = SDL_GetTicks();
+        if (auto_cycle_styles && (now_ms - last_cycle_ms) >= 1600) {
+            last_cycle_ms = now_ms;
+            style_idx = (style_idx + 1) % kNumStyles;
+            sync_theme_style_font();
+        }
+
         SDL_Event event;
         while (SDL_PollEvent(&event))
         {
@@ -543,19 +720,20 @@ int main(int argc, char **argv)
                 done = true;
             if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))
                 done = true;
-            if (event.type == SDL_EVENT_KEY_DOWN && !io.WantTextInput)
+            if (event.type == SDL_EVENT_KEY_DOWN)
             {
-                if (event.key.scancode == SDL_SCANCODE_T) {
+                const bool ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
+                if ((!io.WantTextInput || ctrl) && event.key.scancode == SDL_SCANCODE_T) {
                     theme_idx = (theme_idx + 1) % kNumThemes;
-                    apply_sdl_kitty_theme(theme_idx, style_idx, main_scale, clear_color);
-                    ImGui::GetStyle().FontScaleDpi = 1.0f;
-                    ImGui::GetStyle().FontSizeBase = 17.0f * main_scale;
-                } else if (event.key.scancode == SDL_SCANCODE_Y) {
+                    sync_theme_style_font();
+                } else if ((!io.WantTextInput || ctrl) && event.key.scancode == SDL_SCANCODE_Y) {
+                    auto_cycle_styles = false;
                     style_idx = (style_idx + 1) % kNumStyles;
-                    apply_sdl_kitty_theme(theme_idx, style_idx, main_scale, clear_color);
-                    ImGui::GetStyle().FontScaleDpi = 1.0f;
-                    ImGui::GetStyle().FontSizeBase = 17.0f * main_scale;
-                } else if (event.key.scancode == SDL_SCANCODE_ESCAPE || event.key.scancode == SDL_SCANCODE_Q) {
+                    sync_theme_style_font();
+                } else if (!io.WantTextInput && event.key.scancode == SDL_SCANCODE_A) {
+                    auto_cycle_styles = !auto_cycle_styles;
+                    last_cycle_ms = now_ms;
+                } else if (!io.WantTextInput && (event.key.scancode == SDL_SCANCODE_ESCAPE || event.key.scancode == SDL_SCANCODE_Q)) {
                     done = true;
                 }
             }
@@ -583,21 +761,21 @@ int main(int argc, char **argv)
             static int counter = 0;
 
             ImGui::SetNextWindowPos(ImVec2(28.0f * main_scale, 28.0f * main_scale), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(435.0f * main_scale, 355.0f * main_scale), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(435.0f * main_scale, 390.0f * main_scale), ImGuiCond_FirstUseEver);
             ImGui::Begin("sdl-kitty + Dear ImGui");
 
-            ImGui::Text("Unmodified SDL3 + Dear ImGui in Ghostty");
+            ImGui::Text("SDL3 + Dear ImGui in %s (%s)", host_term.c_str(), active_font_label);
             ImGui::Separator();
 
             if (ImGui::Combo("Theme [T]", &theme_idx, kThemeLabels, kNumThemes)) {
-                apply_sdl_kitty_theme(theme_idx, style_idx, main_scale, clear_color);
-                ImGui::GetStyle().FontScaleDpi = 1.0f;
-                ImGui::GetStyle().FontSizeBase = 17.0f * main_scale;
+                sync_theme_style_font();
             }
             if (ImGui::Combo("Style [Y]", &style_idx, kStyleLabels, kNumStyles)) {
-                apply_sdl_kitty_theme(theme_idx, style_idx, main_scale, clear_color);
-                ImGui::GetStyle().FontScaleDpi = 1.0f;
-                ImGui::GetStyle().FontSizeBase = 17.0f * main_scale;
+                auto_cycle_styles = false;
+                sync_theme_style_font();
+            }
+            if (ImGui::Checkbox("Auto-Cycle Styles [A]", &auto_cycle_styles)) {
+                last_cycle_ms = now_ms;
             }
 
             ImGui::Checkbox("Demo Window", &show_demo_window);
