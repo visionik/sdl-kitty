@@ -773,6 +773,24 @@ def test_accretive_cli(repo_root: str) -> None:
     ver_j = json.loads(subprocess.check_output([sdlk, "version", "--json"], text=True))
     assert ver_j["name"] == "sdlk" and bool(ver_j["version"]), ver_j
 
+    # Headless --export-png (zero TTY, zero stdout leak, exact pixel dimensions)
+    with tempfile.TemporaryDirectory(prefix="sdlk-export-") as exp_dir:
+        exp_chart = os.path.join(exp_dir, "chart.png")
+        r_exp = subprocess.run(
+            [sdlk, "chart", "--demo", "--area", "--style", "omarchy", "--theme", "omarchy",
+             "--export-png", exp_chart, "--size", "800x450", "Headless Export"],
+            stdin=subprocess.DEVNULL, capture_output=True, check=True,
+        )
+        assert r_exp.stdout == b"", f"headless export leaked stdout: {r_exp.stdout[:60]!r}"
+        raw_png = open(exp_chart, "rb").read()
+        assert raw_png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", raw_png[16:24]) == (800, 450)
+        exp_style = os.path.join(exp_dir, "style.png")
+        r_st = subprocess.run(
+            [sdlk, "styles", "--style", "lcars", "--theme", "tokyo", "--export-png", exp_style, "--size", "800x450"],
+            stdin=subprocess.DEVNULL, capture_output=True, check=True,
+        )
+        assert r_st.stdout == b"" and open(exp_style, "rb").read()[:8] == b"\x89PNG\r\n\x1a\n"
+
     demos = json.loads(subprocess.check_output([sdlk, "demo", "--list", "--json"], text=True))
     assert len(demos["demos"]) >= 10, demos
 

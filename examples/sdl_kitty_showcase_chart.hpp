@@ -429,7 +429,15 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
-        SDL_Delay(16);
+        if (cfg.static_print) {
+            static int s_static_frames = 0;
+            if (++s_static_frames >= 2) {
+                s_static_frames = 0;
+                return 0;
+            }
+        } else {
+            SDL_Delay(16);
+        }
     }
 
     if (accepted) {
@@ -1137,9 +1145,19 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         }
         y += h_sz + 6.0f;
 
-        /* Subtitle + Stats Strip (min / avg / p95 / max + Series Legend) */
+        /* Subtitle + Stats Strip (min / avg / p95 / max + Trend Delta Pill) */
         char stat_line[180];
+        std::string delta_txt;
+        bool delta_pos = true;
         if (have_pts) {
+            const auto &pv = ds.series[0].values;
+            if (pv.size() >= 2 && std::fabs(pv.front()) > 1e-9) {
+                const double pct = ((pv.back() - pv.front()) / std::fabs(pv.front())) * 100.0;
+                delta_pos = (pct >= 0.0);
+                char dbuf[32];
+                std::snprintf(dbuf, sizeof(dbuf), "%s%.1f%%", pct >= 0.0 ? "+" : "", pct);
+                delta_txt = dbuf;
+            }
             std::snprintf(stat_line, sizeof(stat_line), "%s%smin %s · avg %s · p95 %s · max %s  (%zu pts)",
                           cfg.chart_live ? "LIVE · " : "",
                           cfg.subtitle.empty() ? "" : (cfg.subtitle + " · ").c_str(),
@@ -1151,7 +1169,16 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         } else {
             std::snprintf(stat_line, sizeof(stat_line), "Waiting for streaming data...");
         }
-        draw_text_ellipsis(dl, font, s_sz, ImVec2(ix0, y), iw, u32(theme.text_muted), stat_line);
+        float stat_max_w = iw;
+        if (!delta_txt.empty()) {
+            const float dsz = s_sz * 0.88f;
+            const float dw = font->CalcTextSizeA(dsz, FLT_MAX, 0.0f, delta_txt.c_str()).x + dsz * 1.35f;
+            const ImVec4 dcol = delta_pos ? theme.ok : theme.err;
+            draw_pill_badge(dl, font, dsz, ImVec2(ix1 - dw, y - 2.0f), delta_txt.c_str(),
+                            with_alpha(dcol, 0.16f), with_alpha(dcol, 0.65f), dcol);
+            stat_max_w = std::max(80.0f, iw - dw - 10.0f);
+        }
+        draw_text_ellipsis(dl, font, s_sz, ImVec2(ix0, y), stat_max_w, u32(theme.text_muted), stat_line);
         y += s_sz + 8.0f;
 
         /* Multi-series color legend chips */
@@ -1229,6 +1256,19 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 return p1.y - (float)((v - y_lo) / y_span) * ph;
             };
 
+            /* Subtle dashed mean (avg) reference line */
+            if (!cfg.chart_live && ds.series[0].values.size() >= 3) {
+                const float avg_y = clampf(map_y(s_avg), p0.y + 4.0f, p1.y - 4.0f);
+                const ImU32 avg_col = u32(with_alpha(theme.accent2, 0.50f));
+                for (float dx_d = p0.x; dx_d < p1.x - 42.0f; dx_d += 10.0f) {
+                    dl->AddLine(ImVec2(dx_d, avg_y), ImVec2(std::min(dx_d + 5.0f, p1.x - 42.0f), avg_y), avg_col, 1.1f);
+                }
+                const std::string avg_lbl = "avg";
+                const ImVec2 asz = font->CalcTextSizeA(tick_sz * 0.88f, FLT_MAX, 0.0f, avg_lbl.c_str());
+                dl->AddText(font, tick_sz * 0.88f, ImVec2(p1.x - asz.x - 4.0f, avg_y - asz.y * 0.5f),
+                            u32(with_alpha(theme.accent2, 0.85f)), avg_lbl.c_str());
+            }
+
             if (chart_kind == 2) {
                 /* --- BAR CHART --- */
                 const size_t ns = ds.series.size();
@@ -1267,7 +1307,13 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                             dl->AddRect(ImVec2(bx0, by0), ImVec2(bx1, p1.y),
                                         theme.is_light ? IM_COL32(0, 0, 0, 255) : IM_COL32(236, 240, 246, 255), 0.0f, 0, 1.4f);
                         } else {
-                            dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, p1.y), u32(col), br, ImDrawFlags_RoundCornersTop);
+                            const ImVec4 top_c = lerp_col(col, rgb_hex(0xFFFFFF), 0.14f);
+                            const ImVec4 bot_c = with_alpha(col, 0.72f);
+                            dl->AddRectFilledMultiColor(ImVec2(bx0, by0), ImVec2(bx1, p1.y),
+                                                        u32(top_c), u32(top_c), u32(bot_c), u32(bot_c));
+                            dl->AddLine(ImVec2(bx0, by0 + 1.0f), ImVec2(bx1, by0 + 1.0f),
+                                        u32(lerp_col(col, rgb_hex(0xFFFFFF), 0.35f)), 2.0f);
+                            (void)br;
                         }
                         /* Direct value label on sparse bar charts */
                         if (n <= 12 && ns == 1 && (by0 - p0.y) > tick_sz + 4.0f) {
@@ -1510,8 +1556,14 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 const float x1 = p0.x + (float)(b + 1) * bw - 2.0f;
                 const float bh = ((float)bins[(size_t)b] / (float)max_b) * (ph - 10.0f);
                 const float y0 = p1.y - bh;
-                dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, p1.y), u32(with_alpha(bcol, 0.85f)),
-                                  style_is_sharp(g_ui_style) ? 0.0f : 3.0f, ImDrawFlags_RoundCornersTop);
+                const ImVec4 h_top = lerp_col(bcol, rgb_hex(0xFFFFFF), 0.12f);
+                const ImVec4 h_bot = with_alpha(bcol, 0.68f);
+                dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, p1.y),
+                                            u32(h_top), u32(h_top), u32(h_bot), u32(h_bot));
+                if (bh >= 3.0f) {
+                    dl->AddLine(ImVec2(x0, y0 + 1.0f), ImVec2(x1, y0 + 1.0f),
+                                u32(lerp_col(bcol, rgb_hex(0xFFFFFF), 0.35f)), 2.0f);
+                }
                 if (bins[(size_t)b] > 0 && bw >= 22.0f) {
                     char cb[16];
                     std::snprintf(cb, sizeof(cb), "%d", bins[(size_t)b]);
@@ -1521,11 +1573,27 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 }
             }
             dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p1.y), u32(theme.border), 1.2f);
-            /* p95 vertical marker */
+            /* p50 median + p95 tail vertical markers */
+            {
+                std::vector<double> hs = v0;
+                std::sort(hs.begin(), hs.end());
+                const double s_p50 = hs[hs.size() / 2];
+                const float p50x = p0.x + (float)((s_p50 - s_min) / span) * pw;
+                for (float dy_d = p0.y; dy_d < p1.y; dy_d += 8.0f) {
+                    dl->AddLine(ImVec2(p50x, dy_d), ImVec2(p50x, std::min(dy_d + 4.0f, p1.y)),
+                                u32(with_alpha(theme.accent2, 0.85f)), 1.4f);
+                }
+                const ImVec2 p50sz = font->CalcTextSizeA(tick_sz, FLT_MAX, 0.0f, "p50");
+                const float p50lx = (p50x + 5.0f + p50sz.x <= p1.x) ? (p50x + 5.0f) : std::max(p0.x, p50x - 5.0f - p50sz.x);
+                dl->AddText(font, tick_sz, ImVec2(p50lx, p0.y), u32(theme.accent2), "p50");
+            }
             const float p95x = p0.x + (float)((s_p95 - s_min) / span) * pw;
             dl->AddLine(ImVec2(p95x, p0.y), ImVec2(p95x, p1.y), u32(theme.warn), 1.6f);
-            dl->AddText(font, tick_sz, ImVec2(clampf(p95x - 16.0f, p0.x, p1.x - 42.0f), p0.y),
-                        u32(theme.warn), "p95");
+            {
+                const ImVec2 p95sz = font->CalcTextSizeA(tick_sz, FLT_MAX, 0.0f, "p95");
+                const float p95lx = (p95x + 5.0f + p95sz.x <= p1.x) ? (p95x + 5.0f) : std::max(p0.x, p95x - 5.0f - p95sz.x);
+                dl->AddText(font, tick_sz, ImVec2(p95lx, p0.y), u32(theme.warn), "p95");
+            }
             dl->AddText(font, tick_sz, ImVec2(p0.x, p1.y + 6.0f), u32(theme.text_muted),
                         fmt_chart_num(s_min, cfg.unit).c_str());
             const std::string mx_s = fmt_chart_num(s_max, cfg.unit);

@@ -3517,24 +3517,30 @@ _detect_split_backend() {
 }
 
 cmd_styles() {
-  local theme="" ui_style="" list_only=0 json_out=0
+  local theme="" ui_style="" list_only=0 json_out=0 export_png="" export_size=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk styles [--theme NAME] [--style NAME] [--list] [--json]
+Usage: sdlk styles [--theme NAME] [--style NAME] [--list] [--json] [--export-png PATH [--size WxH]]
 
 Launch the interactive 60 FPS OS Time Machine (1968–2026) to preview all 20
 UI styles & era-authentic fonts live. Press A/Space for Auto-Tour, Left/Right
 or T to cycle color themes, and Enter to save your chosen style as default.
 
-  --list   Print all 20 styles and 6 themes without launching the GUI
-  --json   Emit structured JSON catalog of styles & themes (implies --list)
+  --list             Print all 20 styles and 6 themes without launching the GUI
+  --json             Emit structured JSON catalog of styles & themes (implies --list)
+  --export-png PATH  Render headless Retina PNG of the chosen style (zero TTY)
+  --size WxH         Output pixel dimensions for --export-png (default: 1280x720)
 EOF
         return 0
         ;;
       --list|-l)          list_only=1; shift ;;
       --json)             json_out=1; list_only=1; shift ;;
+      --export-png)       export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)     export_png="${1#--export-png=}"; shift ;;
+      --size)             export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)           export_size="${1#--size=}"; shift ;;
       --theme)            theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)          theme="${1#--theme=}"; shift ;;
       --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -3543,6 +3549,21 @@ EOF
       *)                  err "Unknown option for styles: $1"; return 2 ;;
     esac
   done
+
+  if [ -n "$export_png" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      return 1
+    fi
+    export_sdl_env
+    local sargs=(--styles --export-png "$export_png")
+    [ -n "$export_size" ] && sargs+=(--size "$export_size")
+    [ -n "$theme" ] && sargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && sargs+=(--style "$ui_style")
+    "$bin" "${sargs[@]}" "OS Time Machine"
+    return $?
+  fi
 
   if [ "$json_out" -eq 1 ]; then
     cat <<'EOF'
@@ -3673,6 +3694,7 @@ cmd_chart() {
   local in_file="" sep="," title="" subtitle="" unit="" theme="" ui_style=""
   local chart_type="auto" static_print=0 live_mode=0 demo_mode=0
   local smooth_opt="" latest_opt="" win_pts="" ssh_target=""
+  local export_png="" export_size=""
   local ssh_cmd=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -3700,6 +3722,7 @@ Options:
   --title STR / --subtitle STR       Chart header & subtitle
   --ssh USER@HOST -- CMD...          Stream data over SSH while rendering locally
   --print / --static                 Render one Retina chart inline & exit
+  --export-png PATH [--size WxH]     Render lossless Retina PNG headlessly (zero TTY)
   --style NAME / --theme NAME        Choose UI style & color theme
 EOF
         return 0
@@ -3729,6 +3752,10 @@ EOF
       --subtitle)          subtitle="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --subtitle=*)        subtitle="${1#--subtitle=}"; shift ;;
       -p|--print|--static) static_print=1; shift ;;
+      --export-png)        export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)      export_png="${1#--export-png=}"; shift ;;
+      --size)              export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)            export_size="${1#--size=}"; shift ;;
       --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)           theme="${1#--theme=}"; shift ;;
       --style|--ui-style)  ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -3766,6 +3793,29 @@ EOF
       cat >"$tmp_in"
     fi
     in_file="$tmp_in"
+  fi
+
+  if [ -n "$export_png" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      [ -n "$tmp_in" ] && rm -f "$tmp_in"
+      return 1
+    fi
+    export_sdl_env
+    local cargs=(--chart --chart-type "$chart_type" --separator "$sep" --export-png "$export_png")
+    [ -n "$export_size" ] && cargs+=(--size "$export_size")
+    [ -n "$in_file" ] && cargs+=(--input-file "$in_file")
+    [ -n "$unit" ] && cargs+=(--unit "$unit")
+    [ -n "$subtitle" ] && cargs+=(--subtitle "$subtitle")
+    [ -n "$theme" ] && cargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && cargs+=(--style "$ui_style")
+    [ "$demo_mode" -eq 1 ] && cargs+=(--demo)
+    local rc=0
+    "$bin" "${cargs[@]}" "$title" || rc=$?
+    [ -n "$pump_pid" ] && kill "$pump_pid" 2>/dev/null || true
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
   fi
 
   if can_use_gui_widget; then
