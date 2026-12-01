@@ -6,7 +6,7 @@
 
 | Command | Purpose |
 |---|---|
-| `sdlk [--hud[=SPEC]]` | Open the Retina tabbed launcher (MAME with Recently Played + artwork first, Demos, Tools) |
+| `sdlk [--hud[=SPEC]] [--split right\|down]` | Open the Retina tabbed launcher, or launch any subcommand in an adjacent split pane (`tmux`, `kitty`, `wezterm`, `rex`) |
 | `sdlk mame [--hud] [game\|--last]` | Launch MAME (`--last` / `-` relaunches your most recent game) |
 | `sdlk mame --list [--json]` | List all locally discovered playable ROMs (`ROMS_DIR`, `MAME_ROMPATH`, standard MAME dirs) |
 | `sdlk mame --recent [--json]` | Show recently played arcade games in MRU order |
@@ -19,7 +19,7 @@
 | `sdlk progress [opts] ["Title"] -- <cmd...>` | Wrap any command in a live progress card (auto-parses CMake/Ninja/CTest/`%`; exact exit code; plain passthrough outside Kitty) |
 | `sdlk gum <subcmd> ...` | 100% standalone Retina drop-in for all 14 Charm `gum` subcommands (`alias gum='sdlk gum'`) |
 | `sdlk styles` | Interactive OS Time Machine (1968–2026) to browse, auto-tour (`A`/`Space`), and save any of the 20 UI styles |
-| `sdlk chart [opts] ["Title"]` | Pipable Retina Area/Line/Bar/Histogram charts (`--live`, `--type`, `--unit`, `--smooth`/`--no-smooth`, `--latest-point`/`--no-latest-point`, `--window N`, `--print`/`--static`) |
+| `sdlk chart [opts] ["Title"]` | Pipable Retina Area/Line/Bar/Histogram charts (`--live`, `--type`, `--unit`, `--smooth`/`--no-smooth`, `--latest-point`/`--no-latest-point`, `--window N`, `--ssh user@host -- <cmd>`, `--print`/`--static`) |
 | `sdlk run [--hud] [--timeout SEC] <cmd...>` | Run any dynamically linked SDL2/SDL3 binary with the Kitty driver (`exit 124` on timeout) |
 | `sdlk env [--json\|--fish]` | Print `SDL_*` / `DYLD_LIBRARY_PATH` exports (`eval "$(sdlk env)"`) |
 | `sdlk config [show\|get\|set\|unset\|path]` | Persist defaults to `~/.config/sdl-kitty/env.sh` (auto-loaded; explicit env overrides) |

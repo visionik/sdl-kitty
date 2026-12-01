@@ -25,6 +25,9 @@ kitty.frame_edit_reply = true
 kitty.frame_edit_zlib = true
 kitty.animation = true
 kitty.shm = true
+kitty.temp_file = true
+kitty.transient_images = true
+kitty.z_index_patches = true
 kitty.max_escape_bytes = 262144
 kitty.storage_bytes = 335544320
 kitty.fastest_format = "zlib"
@@ -36,9 +39,21 @@ kitty.fastest_format = "zlib"
 "kitty.frame_edit_zlib" = "eye 2026-11-10, 0.50.0 on macOS: o=z a=f in 1 and 10 chunks, and one over another, draw as raw a=f does, no errors (sdl-kitty scripts/check_af_zlib.py)"
 "kitty.animation" = "eye 2026-11-07, Kitty 0.50 (pixcell)"
 "kitty.shm" = "graphics.c: t=s first-class; soak 2026-10-24 (sdl-kitty)"
+"kitty.temp_file" = "graphics.c: t=t auto-unlink temporary file medium (kitty protocol spec)"
+"kitty.transient_images" = "Kitty graphics protocol: N=1 transient image key added in Kitty 0.48.0"
+"kitty.z_index_patches" = "graphics.c: z-ordered placement compositing over base image (kitty)"
 "kitty.max_escape_bytes" = "vt-parser.c MAX_ESCAPE_CODE_LENGTH = 262144; longer escape codes are ignored (sdl-kitty)"
 "kitty.storage_bytes" = "graphics.c storage limit 320 MiB (sdl-kitty note)"
 "kitty.fastest_format" = "tools/decode_bench.py: raw + zlib cheapest to take in (pixcell)"
+
+[[terminal]]
+id = "kitty-0.47"
+extends = "kitty"
+match.version_max = "0.47.99"
+kitty.transient_images = false
+
+[terminal.evidence]
+"kitty.transient_images" = "N=1 transient image key introduced in Kitty 0.48.0"
 
 [[terminal]]
 id = "kitty-macos"
@@ -63,6 +78,9 @@ kitty.frame_edit = true
 kitty.frame_edit_zlib = true
 kitty.animation = true
 kitty.shm = true
+kitty.temp_file = true
+kitty.z_index_patches = true
+kitty.deletes_before_replace = true
 kitty.max_escape_bytes = 68157440
 kitty.storage_bytes = 320000000
 kitty.fastest_format = "zlib"
@@ -73,6 +91,9 @@ kitty.fastest_format = "zlib"
 "kitty.frame_edit_zlib" = "eye 2026-11-10, 1.4.0 on macOS: o=z a=f in 1 and 10 chunks, and one over another, draw as raw a=f does (sdl-kitty scripts/check_af_zlib.py)"
 "kitty.animation" = "eye 2026-11-07, Ghostty 1.4.0 (pixcell)"
 "kitty.shm" = "soak 2026-10-24 (sdl-kitty)"
+"kitty.temp_file" = "graphics_exec.zig: t=t temporary file medium unlinked on load (ghostty)"
+"kitty.z_index_patches" = "Ghostty >= 1.2.0 supports z-ordered overlaid patch placements"
+"kitty.deletes_before_replace" = "Ghostty requires deleting prior placement/image before replacing the same image ID"
 "kitty.max_escape_bytes" = "apc.zig Protocol.defaultMaxBytes(.kitty) = 65 MiB, still in 1.4.0 (sdl-kitty)"
 "kitty.storage_bytes" = "default image-storage-limit 320 MB (sdl-kitty note; decimal MB not rechecked)"
 "kitty.fastest_format" = "tools/decode_bench.py: raw + zlib cheapest to take in (pixcell)"
@@ -90,6 +111,15 @@ kitty.animation = false
 "kitty.frame_edit_zlib" = "inferred from kitty.frame_edit (no a=f at all); not checked separately"
 "kitty.animation" = "eye 2026-11-07, Ghostty 1.3.1 lacks a=f (pixcell)"
 
+[[terminal]]
+id = "ghostty-1.1"
+extends = "ghostty"
+match.version_max = "1.1.99"
+kitty.z_index_patches = false
+
+[terminal.evidence]
+"kitty.z_index_patches" = "z-ordered overlaid patch placements unreliable prior to Ghostty 1.2.0"
+
 # --- Rex ----------------------------------------------------------------------------
 
 [[terminal]]
@@ -104,6 +134,7 @@ kitty.frame_edit_reply = false
 kitty.frame_edit_zlib = true
 kitty.animation = true
 kitty.shm = false
+kitty.z_index_patches = true
 kitty.storage_bytes = 10000000
 kitty.fastest_format = "zlib"
 window.ioctl_pixels = false
@@ -115,6 +146,7 @@ window.ioctl_pixels = false
 "kitty.frame_edit_zlib" = "eye 2026-11-10, server 956d740, Rex Beta 0.1.0 (1853) on macOS: o=z a=f in 1 and 10 chunks, and one over another, draw as raw a=f does (sdl-kitty scripts/check_af_zlib.py)"
 "kitty.animation" = "eye 2026-11-07 (pixcell)"
 "kitty.shm" = "a=q with t=s often silent or failing; a forced t=s a=T does present (sdl-kitty soak 2026-10-23)"
+"kitty.z_index_patches" = "libghostty z-ordered placement compositing works on Rex"
 "kitty.storage_bytes" = "libghostty Screen.zig kitty_image_storage_limit = 10 MB (sdl-kitty note; decimal MB not rechecked)"
 "kitty.fastest_format" = "tools/decode_bench.py (pixcell); prefer_zlib soak 2026-10-24 (sdl-kitty)"
 "window.ioctl_pixels" = "TIOCGWINSZ pixel sizes disagree with its escape-code answers (pixcell, sdl-kitty: HiDPI stub)"

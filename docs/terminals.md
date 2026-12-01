@@ -17,26 +17,26 @@ Env vars (`SDL_KITTY_TRANSMIT`, `SDL_KITTY_FB_MAX`, …) always override.
 
 <!-- BEGIN GENERATED MATRIX -->
 
-| | Kitty | Kitty (macOS) | Ghostty | Ghostty ≤ 1.3.1 | Rex | WezTerm | WezTerm (macOS) | iTerm2 | Unknown |
-|---|---|---|---|---|---|---|---|---|---|
-| **Recognised by** | XTVERSION `kitty`; `KITTY_WINDOW_ID`; `TERM_PROGRAM=kitty` | as Kitty | XTVERSION `ghostty`; `GHOSTTY_RESOURCES_DIR`; `TERM_PROGRAM=ghostty` | as Ghostty | XTVERSION `rex`; `REX_SESSION`; `TERM_PROGRAM=rex` | XTVERSION `wezterm`; `WEZTERM_EXECUTABLE`; `TERM_PROGRAM=wezterm` | as WezTerm | XTVERSION `iterm2`; `ITERM_SESSION_ID`; `TERM_PROGRAM=iTerm.app` | no row matches |
-| ***Facts* (terminals.toml)** |  |  |  |  |  |  |  |  |  |
-| **`a=f` shows** | yes | yes | yes | **no** | yes | **no** | **no** | **no** | ? |
-| **`a=f` replies** | yes | yes | ? | ? | **no** | ? | ? | ? | ? |
-| **SHM `t=s`** | yes | yes | yes | yes | **no** | ? | **no** | yes | ? |
-| **Longest escape code** | 256 KiB | 256 KiB | 65 MiB | 65 MiB | ? | ? | ? | 1 MiB | ? |
-| **Image storage** | 320 MiB | 320 MiB | 320 MB | 320 MB | 10 MB | ? | ? | ? | ? |
-| **ioctl pixel sizes** | ? | ? | ? | ? | **no** | ? | ? | ? | ? |
-| **Kitty keyboard needs** | ? | ? | ? | ? | ? | `enable_kitty_keyboard = true (wezterm.lua)` | `enable_kitty_keyboard = true (wezterm.lua)` | ? | ? |
-| ***sdl-kitty* (sdl-kitty.toml + facts)** |  |  |  |  |  |  |  |  |  |
-| **Prefer transmit** | **shm** if ok | **shm** if ok | **shm** if ok | **shm** if ok | **zlib** | **zlib** | **zlib** | **shm** if ok | **shm** if ok |
-| **Default FB max** | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 |
-| **`a=f` probe** | needs OK | needs OK | needs OK | skipped | silent = ok | skipped | skipped | skipped | silent = ok |
-| **`a=f` max coverage / pixels** | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.90 / 2,073,600 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 |
-| **Direct `a=f` when SHM** | yes | yes | yes | no | yes | no | no | no | no |
-| **Coalesce gap** | 0 px | 0 px | 2 px | 2 px | 2 px | 2 px | 2 px | 0 px | 0 px |
-| **APC chunk** | 261,888 B | 261,888 B | 68,157,184 B | 68,157,184 B | 2 MiB | 2 MiB | 2 MiB | 1,048,320 B | 2 MiB |
-| **Ignore ioctl pixels** | no | no | no | no | yes | no | no | no | no |
+| | Kitty | Kitty ≤ 0.47.99 | Kitty (macOS) | Ghostty | Ghostty ≤ 1.3.1 | Ghostty ≤ 1.1.99 | Rex | WezTerm | WezTerm (macOS) | iTerm2 | Unknown |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **Recognised by** | XTVERSION `kitty`; `KITTY_WINDOW_ID`; `TERM_PROGRAM=kitty` | as Kitty | as Kitty | XTVERSION `ghostty`; `GHOSTTY_RESOURCES_DIR`; `TERM_PROGRAM=ghostty` | as Ghostty | as Ghostty | XTVERSION `rex`; `REX_SESSION`; `TERM_PROGRAM=rex` | XTVERSION `wezterm`; `WEZTERM_EXECUTABLE`; `TERM_PROGRAM=wezterm` | as WezTerm | XTVERSION `iterm2`; `ITERM_SESSION_ID`; `TERM_PROGRAM=iTerm.app` | no row matches |
+| ***Facts* (terminals.toml)** |  |  |  |  |  |  |  |  |  |  |  |
+| **`a=f` shows** | yes | yes | yes | yes | **no** | yes | yes | **no** | **no** | **no** | ? |
+| **`a=f` replies** | yes | yes | yes | ? | ? | ? | **no** | ? | ? | ? | ? |
+| **SHM `t=s`** | yes | yes | yes | yes | yes | yes | **no** | ? | **no** | yes | ? |
+| **Longest escape code** | 256 KiB | 256 KiB | 256 KiB | 65 MiB | 65 MiB | 65 MiB | ? | ? | ? | 1 MiB | ? |
+| **Image storage** | 320 MiB | 320 MiB | 320 MiB | 320 MB | 320 MB | 320 MB | 10 MB | ? | ? | ? | ? |
+| **ioctl pixel sizes** | ? | ? | ? | ? | ? | ? | **no** | ? | ? | ? | ? |
+| **Kitty keyboard needs** | ? | ? | ? | ? | ? | ? | ? | `enable_kitty_keyboard = true (wezterm.lua)` | `enable_kitty_keyboard = true (wezterm.lua)` | ? | ? |
+| ***sdl-kitty* (sdl-kitty.toml + facts)** |  |  |  |  |  |  |  |  |  |  |  |
+| **Prefer transmit** | **shm** if ok | **shm** if ok | **shm** if ok | **shm** if ok | **shm** if ok | **shm** if ok | **zlib** | **zlib** | **zlib** | **shm** if ok | **shm** if ok |
+| **Default FB max** | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 | shm 1920×1080; dir 1920×1080 |
+| **`a=f` probe** | needs OK | needs OK | needs OK | needs OK | skipped | needs OK | silent = ok | skipped | skipped | skipped | silent = ok |
+| **`a=f` max coverage / pixels** | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.90 / 2,073,600 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 | 0.40 / 163,840 |
+| **Direct `a=f` when SHM** | yes | yes | yes | yes | no | yes | yes | no | no | no | no |
+| **Coalesce gap** | 0 px | 0 px | 0 px | 2 px | 2 px | 2 px | 2 px | 2 px | 2 px | 0 px | 0 px |
+| **APC chunk** | 261,888 B | 261,888 B | 261,888 B | 68,157,184 B | 68,157,184 B | 68,157,184 B | 2 MiB | 2 MiB | 2 MiB | 1,048,320 B | 2 MiB |
+| **Ignore ioctl pixels** | no | no | no | no | no | no | yes | no | no | no | no |
 
 `?` unknown: the driver probes, or uses its tuning. Evidence for each fact is in [`config/terminals.toml`](../config/terminals.toml).
 *Generated by `scripts/terminals_toml_to_md.py`; don't edit by hand.*
