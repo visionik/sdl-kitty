@@ -1575,7 +1575,15 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
 
-        if (cfg.static_print) { confirmed = true; break; }
+        if (cfg.static_print) {
+            static int t_static_frames = 0;
+            if (++t_static_frames >= 2) {
+                t_static_frames = 0;
+                confirmed = true;
+                break;
+            }
+            continue;
+        }
         if (done) break;
         if (settle_frames > 0) --settle_frames;
         const bool animating = any_animating || toast_visible || ensure_focus_visible || (settle_frames > 0);

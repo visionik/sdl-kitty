@@ -3391,15 +3391,19 @@ EOF
 
 cmd_table() {
   local in_file="" sep="," title="Table" theme="" ui_style="" static_print=0 ret_col=0
+  local json_out=0 export_png="" export_size=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--return-column N] [--theme NAME] [--style NAME] ["Title"]
+Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--json] [--export-png PATH [--size WxH]] [--return-column N] [--theme NAME] [--style NAME] ["Title"]
 
 Render an interactive Retina CSV/TSV table (clickable column sorting, '/' filter, smooth scroll)
 and print the selected row (or 1-based column with --return-column) to stdout.
-With --print: renders a static Retina table card straight into terminal scrollback.
+  --print            Render a static Retina table card straight into terminal scrollback
+  --json             Emit structured JSON (array of row objects with --print/non-TTY, or selected row object)
+  --export-png PATH  Render headless Retina PNG of the table (zero TTY)
+  --size WxH         Output pixel dimensions for --export-png (default: 1280x720)
 EOF
         return 0
         ;;
@@ -3408,6 +3412,11 @@ EOF
       -f|--file)           in_file="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --file=*)            in_file="${1#--file=}"; shift ;;
       -p|--print)          static_print=1; shift ;;
+      --json)              json_out=1; shift ;;
+      --export-png)        export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)      export_png="${1#--export-png=}"; shift ;;
+      --size)              export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)            export_size="${1#--size=}"; shift ;;
       --return-column)     ret_col="${2:-0}"; shift; [ $# -gt 0 ] && shift ;;
       --return-column=*)   ret_col="${1#--return-column=}"; shift ;;
       --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -3433,6 +3442,49 @@ EOF
   if [ ! -s "$in_file" ]; then
     [ -n "$tmp_in" ] && rm -f "$tmp_in"
     return 1
+  fi
+
+  if [ -n "$export_png" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      [ -n "$tmp_in" ] && rm -f "$tmp_in"
+      return 1
+    fi
+    export_sdl_env
+    local targs=(--table --input-file "$in_file" --separator "$sep" --export-png "$export_png")
+    [ -n "$export_size" ] && targs+=(--size "$export_size")
+    [ -n "$theme" ] && targs+=(--theme "$theme")
+    [ -n "$ui_style" ] && targs+=(--style "$ui_style")
+    local rc=0
+    "$bin" "${targs[@]}" "$title" || rc=$?
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  if [ "$json_out" -eq 1 ] && { [ "$static_print" -eq 1 ] || ! can_use_gui_widget; }; then
+    python3 - "$in_file" "$sep" <<'PY'
+import csv, json, sys
+path, sep = sys.argv[1], sys.argv[2]
+with open(path, newline="", encoding="utf-8", errors="replace") as f:
+    reader = list(csv.reader(f, delimiter=sep[0] if sep else ","))
+if not reader:
+    print("[]")
+else:
+    hdr = [h.strip() for h in reader[0]]
+    rows = []
+    for r in reader[1:]:
+        if not any(c.strip() for c in r):
+            continue
+        obj = {}
+        for i, h in enumerate(hdr):
+            obj[h or f"col_{i}"] = r[i].strip() if i < len(r) else ""
+        rows.append(obj)
+    print(json.dumps(rows, separators=(",", ":")))
+PY
+    local rc=$?
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
   fi
 
   if can_use_gui_widget; then
@@ -3978,15 +4030,16 @@ EOF
 
 cmd_format() {
   local fmt_type="markdown" lang="" theme="" ui_style="" force_ansi=0 force_retina=0
+  local export_png="" export_size=""
   local text_args=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--style NAME] [--ansi|--retina]
+Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--style NAME] [--ansi|--retina] [--export-png PATH [--size WxH]]
 
 Render Markdown or code as an inline Retina card in terminal scrollback when writing
-directly to a Kitty TTY, or emit clean text/ANSI when piped.
+directly to a Kitty TTY, export headlessly to PNG with --export-png, or emit clean text/ANSI when piped.
 EOF
         return 0
         ;;
@@ -3994,6 +4047,10 @@ EOF
       --type=*)        fmt_type="${1#--type=}"; shift ;;
       -l|--language)   lang="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --language=*)    lang="${1#--language=}"; shift ;;
+      --export-png)    export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)  export_png="${1#--export-png=}"; shift ;;
+      --size)          export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)        export_size="${1#--size=}"; shift ;;
       --theme)         theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)       theme="${1#--theme=}"; shift ;;
       --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -4013,6 +4070,25 @@ EOF
     printf '%s\n' "${text_args[*]}" >"$tmp_in"
   elif [ ! -t 0 ]; then
     cat >"$tmp_in"
+  fi
+
+  if [ -n "$export_png" ] && [ "$fmt_type" = "markdown" -o "$fmt_type" = "code" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      rm -f "$tmp_in"
+      return 1
+    fi
+    export_sdl_env
+    local rargs=(--render --kind "$fmt_type" --input-file "$tmp_in" --export-png "$export_png")
+    [ -n "$export_size" ] && rargs+=(--size "$export_size")
+    [ -n "$theme" ] && rargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && rargs+=(--style "$ui_style")
+    [ -n "$lang" ] && rargs+=("$lang")
+    local rc=0
+    "$bin" "${rargs[@]}" || rc=$?
+    rm -f "$tmp_in"
+    return "$rc"
   fi
 
   if { [ "$force_retina" -eq 1 ] || { [ "$force_ansi" -eq 0 ] && [ -t 1 ]; }; } && can_use_gui_widget && [ "$fmt_type" = "markdown" -o "$fmt_type" = "code" ]; then

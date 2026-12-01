@@ -790,6 +790,21 @@ def test_accretive_cli(repo_root: str) -> None:
             stdin=subprocess.DEVNULL, capture_output=True, check=True,
         )
         assert r_st.stdout == b"" and open(exp_style, "rb").read()[:8] == b"\x89PNG\r\n\x1a\n"
+        csv_s = "Term,FPS\nGhostty,1546\nKitty,738\n"
+        tbl_j = json.loads(subprocess.check_output([sdlk, "table", "--json"], input=csv_s, text=True))
+        assert len(tbl_j) == 2 and tbl_j[0]["Term"] == "Ghostty" and tbl_j[0]["FPS"] == "1546", tbl_j
+        exp_tbl = os.path.join(exp_dir, "table.png")
+        r_tb = subprocess.run(
+            [sdlk, "table", "--style", "omarchy", "--export-png", exp_tbl, "--size", "800x400", "Bench"],
+            input=csv_s.encode(), capture_output=True, check=True,
+        )
+        assert r_tb.stdout == b"" and struct.unpack(">II", open(exp_tbl, "rb").read()[16:24]) == (800, 400)
+        exp_md = os.path.join(exp_dir, "md.png")
+        r_md = subprocess.run(
+            [sdlk, "format", "--style", "tufte", "--theme", "light", "--export-png", exp_md, "--size", "800x360"],
+            input=b"# Hello\n\n- Crisp Retina\n", capture_output=True, check=True,
+        )
+        assert r_md.stdout == b"" and struct.unpack(">II", open(exp_md, "rb").read()[16:24]) == (800, 360)
 
     demos = json.loads(subprocess.check_output([sdlk, "demo", "--list", "--json"], text=True))
     assert len(demos["demos"]) >= 10, demos
