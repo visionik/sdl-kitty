@@ -1050,9 +1050,15 @@ def test_ui_styles(repo_root: str, bin_path: str) -> None:
     sdlk = os.path.join(repo_root, "scripts", "sdlk")
     tmp = tempfile.mkdtemp(prefix="sdlk-styles-")
     try:
-        # 1. All 6 orthogonal UI styles produce visually distinct PNG frames
+        # 1. All 20 orthogonal UI styles produce visually distinct PNG frames
+        all_styles = (
+            "mica", "aqua", "platinum", "cube", "minimal", "neon",
+            "beos", "teenage", "brutal", "lcars", "sgi", "eink",
+            "motif", "blueprint", "scope", "amiga", "win95", "tufte",
+            "gem", "omarchy",
+        )
         hashes = {}
-        for st in ("mica", "aqua", "platinum", "cube", "minimal", "neon"):
+        for st in all_styles:
             cap = os.path.join(tmp, f"cap_{st}")
             os.makedirs(cap, exist_ok=True)
             rc, err = run_ask_pty(
@@ -1067,7 +1073,7 @@ def test_ui_styles(repo_root: str, bin_path: str) -> None:
             assert pngs, f"No PNG captured for style={st}"
             with open(pngs[-1], "rb") as f:
                 hashes[st] = hash(f.read())
-        assert len(set(hashes.values())) == 6, f"Expected 6 distinct style renders: {hashes}"
+        assert len(set(hashes.values())) == len(all_styles), f"Expected {len(all_styles)} distinct style renders: {hashes}"
 
         # 2. Live Ctrl+Y cycling (CSI-u \x1b[121;5u) morphs frame live in confirm mode
         cap_live = os.path.join(tmp, "cap_live")
@@ -1097,6 +1103,75 @@ def test_ui_styles(repo_root: str, bin_path: str) -> None:
         subprocess.run([sdlk, "config", "unset", "style"], env=cfg_env, check=True, capture_output=True)
         got2 = subprocess.run([sdlk, "config", "get", "style"], env=cfg_env, text=True, check=True, capture_output=True)
         assert got2.stdout.strip() == "", got2.stdout
+
+        # 4. OS Time Machine (`--styles`) renders, navigates eras, and saves chosen style
+        cap_tm = os.path.join(tmp, "cap_tm")
+        os.makedirs(cap_tm, exist_ok=True)
+        tm_out = os.path.join(tmp, "tm_choice.txt")
+        old_cfg_env = os.environ.get("SDLK_CONFIG_FILE")
+        os.environ["SDLK_CONFIG_FILE"] = os.path.join(tmp, "tm_env.sh")
+        try:
+            rc, err = run_ask_pty(
+                bin_path,
+                ["--styles", "--out", tm_out],
+                [(0.25, b"\x1b[21~"), (0.18, b"\x1b[B"), (0.20, b"\x1b[21~"), (0.18, b"\r")],
+                fb="1120x660",
+                cap_dir=cap_tm,
+            )
+        finally:
+            if old_cfg_env is None:
+                os.environ.pop("SDLK_CONFIG_FILE", None)
+            else:
+                os.environ["SDLK_CONFIG_FILE"] = old_cfg_env
+        assert rc == 0, (rc, err)
+        tm_pngs = sorted(glob.glob(os.path.join(cap_tm, "*.png")))
+        assert len(tm_pngs) >= 2, tm_pngs
+        with open(tm_pngs[0], "rb") as f1, open(tm_pngs[-1], "rb") as f2:
+            assert f1.read() != f2.read(), "Down arrow in OS Time Machine should morph preview"
+        with open(tm_out, "r") as f:
+            chosen_st = f.read().strip()
+        assert chosen_st in all_styles, chosen_st
+
+        # 5. Pipable Retina Charts (`--chart`): CSV multi-series, JSON bars, static print
+        csv_path = os.path.join(tmp, "metrics.csv")
+        with open(csv_path, "w") as f:
+            f.write("t,api,db\n1,12,28\n2,18,31\n3,15,24\n4,29,39\n5,14,22\n")
+        cap_ch = os.path.join(tmp, "cap_chart")
+        os.makedirs(cap_ch, exist_ok=True)
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--chart", "--style", "scope", "--input-file", csv_path, "--unit", "ms", "Latency"],
+            [(0.25, b"\x1b[21~"), (0.18, b"3"), (0.20, b"\x1b[21~"), (0.15, b"\x1b")],
+            fb="1020x620",
+            cap_dir=cap_ch,
+        )
+        assert rc == 0, (rc, err)
+        ch_pngs = sorted(glob.glob(os.path.join(cap_ch, "*.png")))
+        assert len(ch_pngs) >= 2, ch_pngs
+        with open(ch_pngs[0], "rb") as f1, open(ch_pngs[-1], "rb") as f2:
+            assert f1.read() != f2.read(), "Pressing '3' should morph Line chart to Bar chart"
+
+        json_path = os.path.join(tmp, "bars.json")
+        with open(json_path, "w") as f:
+            f.write('[{"label":"api","ms":12},{"label":"vec","ms":44},{"label":"edge","ms":8}]')
+        cap_ch2 = os.path.join(tmp, "cap_chart_static")
+        os.makedirs(cap_ch2, exist_ok=True)
+        rc, err = run_ask_pty(
+            bin_path,
+            ["--chart", "--style", "omarchy", "--input-file", json_path, "--unit", "ms", "Services"],
+            [(0.25, b"\x1b[21~"), (0.15, b"\x1b")],
+            fb="960x560",
+            cap_dir=cap_ch2,
+        )
+        assert rc == 0, (rc, err)
+        assert sorted(glob.glob(os.path.join(cap_ch2, "*.png"))), "JSON bar chart should render a PNG"
+        rc_st, err_st = run_ask_pty(
+            bin_path,
+            ["--chart", "--static", "--style", "tufte", "--input-file", json_path, "--unit", "ms", "Services"],
+            [],
+            fb="960x560",
+        )
+        assert rc_st == 0, (rc_st, err_st)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

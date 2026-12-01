@@ -713,6 +713,7 @@ static int run_file_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        font = font_for_style(g_ui_style, g_era_fonts.sans ? g_era_fonts.sans : font);
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
         font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
@@ -1300,6 +1301,7 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        font = font_for_style(g_ui_style, g_era_fonts.sans ? g_era_fonts.sans : font);
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
         font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
@@ -1390,21 +1392,27 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         /* Sticky Header Bar (clickable to sort column!) */
         const float hdr_h = hdr_sz * 2.05f;
-        if (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube) {
+        if (style_is_beveled(g_ui_style)) {
             dl->AddRectFilled(ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
                               u32(theme.surface), 0.0f);
             draw_bevel_3d(dl, ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
                           true, theme.is_light, 1.5f);
-        } else if (g_ui_style == UiStyle::Neon) {
+        } else if (g_ui_style == UiStyle::Brutal || g_ui_style == UiStyle::Eink || g_ui_style == UiStyle::Gem) {
+            dl->AddRectFilled(ImVec2(t0.x + 2.0f, t0.y + 2.0f), ImVec2(t1.x - 2.0f, t0.y + hdr_h),
+                              u32(theme.surface), 0.0f);
+            dl->AddLine(ImVec2(t0.x, t0.y + hdr_h), ImVec2(t1.x, t0.y + hdr_h),
+                        theme.is_light ? IM_COL32(0, 0, 0, 255) : IM_COL32(236, 240, 246, 255),
+                        g_ui_style == UiStyle::Brutal ? 2.2f : 1.5f);
+        } else if (g_ui_style == UiStyle::Neon || g_ui_style == UiStyle::Blueprint || g_ui_style == UiStyle::Scope) {
             dl->AddRectFilled(ImVec2(t0.x + 10.0f, t0.y + 1.0f), ImVec2(t1.x - 10.0f, t0.y + hdr_h),
                               u32(with_alpha(theme.accent, 0.14f)), 0.0f);
             dl->AddLine(ImVec2(t0.x + 4.0f, t0.y + hdr_h), ImVec2(t1.x - 4.0f, t0.y + hdr_h),
                         u32(with_alpha(theme.accent2, 0.72f)), 1.2f);
-        } else if (g_ui_style == UiStyle::Minimal) {
+        } else if (style_is_editorial(g_ui_style)) {
             dl->AddLine(ImVec2(t0.x, t0.y + hdr_h), ImVec2(t1.x, t0.y + hdr_h),
                         u32(with_alpha(theme.border, 0.75f)), 1.0f);
         } else {
-            const float hr = (g_ui_style == UiStyle::Mica) ? 6.0f : 14.0f;
+            const float hr = (g_ui_style == UiStyle::Mica || g_ui_style == UiStyle::Omarchy || g_ui_style == UiStyle::Teenage) ? 6.0f : 14.0f;
             dl->AddRectFilled(ImVec2(t0.x + 1.0f, t0.y + 1.0f), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
                               u32(theme.surface), hr, ImDrawFlags_RoundCornersTop);
             dl->AddLine(ImVec2(t0.x + 1.0f, t0.y + hdr_h), ImVec2(t1.x - 1.0f, t0.y + hdr_h),
@@ -1492,8 +1500,8 @@ static int run_table_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                     focus_pos = (int)k; confirmed = true; done = true;
                 }
             }
-            if (!is_foc && (k % 2 == 1) && g_ui_style != UiStyle::Minimal) {
-                const float zr = (g_ui_style == UiStyle::Platinum || g_ui_style == UiStyle::Cube || g_ui_style == UiStyle::Neon) ? 0.0f : 5.0f;
+            if (!is_foc && (k % 2 == 1) && !style_is_editorial(g_ui_style)) {
+                const float zr = style_is_sharp(g_ui_style) ? 0.0f : 5.0f;
                 rdl->AddRectFilled(rp, rp1, u32(with_alpha(theme.surface, g_ui_style == UiStyle::Neon ? 0.18f : 0.36f)), zr);
             }
             float rx_c = rp.x + (g_ui_style == UiStyle::Neon ? 12.0f : 4.0f);
@@ -1793,6 +1801,7 @@ static int run_write_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        font = font_for_style(g_ui_style, g_era_fonts.sans ? g_era_fonts.sans : font);
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
         font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);
@@ -2178,6 +2187,7 @@ static int run_pager_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        font = font_for_style(g_ui_style, g_era_fonts.sans ? g_era_fonts.sans : font);
 
         const ImGuiViewport *vp = ImGui::GetMainViewport();
         font_size = responsive_font_size(cfg, base_font_size, (int)vp->WorkSize.x, (int)vp->WorkSize.y);

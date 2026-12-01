@@ -32,13 +32,23 @@ struct DemoTheme {
     ImVec4 accent, accent2, accent_hover, accent_active, accent_text;
 };
 
-static const int kNumThemes = 5;
-static const char *const kThemeNames[kNumThemes]  = { "tokyo", "catppuccin", "nord", "amber", "light" };
-static const char *const kThemeLabels[kNumThemes] = { "Tokyo Night", "Catppuccin Mocha", "Nord", "Amber", "Light" };
+static const int kNumThemes = 6;
+static const char *const kThemeNames[kNumThemes]  = { "tokyo", "catppuccin", "nord", "amber", "light", "omarchy" };
+static const char *const kThemeLabels[kNumThemes] = { "Tokyo Night", "Catppuccin Mocha", "Nord", "Amber", "Light", "Omarchy" };
 
-static const int kNumStyles = 6;
-static const char *const kStyleNames[kNumStyles]  = { "mica", "aqua", "platinum", "cube", "minimal", "neon" };
-static const char *const kStyleLabels[kNumStyles] = { "Mica", "Aqua", "Platinum", "Cube", "Minimal", "Neon" };
+static const int kNumStyles = 20;
+static const char *const kStyleNames[kNumStyles] = {
+    "mica", "aqua", "platinum", "cube", "minimal", "neon",
+    "beos", "teenage", "brutal", "lcars", "sgi", "eink",
+    "motif", "blueprint", "scope", "amiga", "win95", "tufte",
+    "gem", "omarchy"
+};
+static const char *const kStyleLabels[kNumStyles] = {
+    "Mica", "Aqua", "Platinum", "Cube", "Minimal", "Neon",
+    "BeOS", "Teenage", "Brutal", "LCARS", "SGI IRIX", "E-Ink",
+    "Motif CDE", "Blueprint", "Scope CRT", "Amiga WB", "Win95", "Tufte",
+    "Atari GEM", "Omarchy"
+};
 
 static int resolve_theme_index(const std::string &name)
 {
@@ -46,6 +56,7 @@ static int resolve_theme_index(const std::string &name)
     if (name == "nord") return 2;
     if (name == "amber") return 3;
     if (name == "light") return 4;
+    if (name == "omarchy" || name == "hypr" || name == "hyprland") return 5;
     return 0; // tokyo
 }
 
@@ -56,6 +67,20 @@ static int resolve_style_index(const std::string &name)
     if (name == "cube" || name == "workstation") return 3;
     if (name == "minimal" || name == "swiss" || name == "clean") return 4;
     if (name == "neon" || name == "cyber" || name == "hud") return 5;
+    if (name == "beos" || name == "haiku" || name == "r5") return 6;
+    if (name == "teenage" || name == "braun" || name == "op1" || name == "rams") return 7;
+    if (name == "brutal" || name == "neobrutal" || name == "pop") return 8;
+    if (name == "lcars" || name == "trek" || name == "starfleet") return 9;
+    if (name == "sgi" || name == "irix" || name == "4dwm" || name == "indigo") return 10;
+    if (name == "eink" || name == "playdate" || name == "1bit" || name == "dither") return 11;
+    if (name == "motif" || name == "cde" || name == "solaris") return 12;
+    if (name == "blueprint" || name == "cad" || name == "drafting") return 13;
+    if (name == "scope" || name == "crt" || name == "tektronix" || name == "phosphor") return 14;
+    if (name == "amiga" || name == "workbench" || name == "wb") return 15;
+    if (name == "win95" || name == "chicago" || name == "95") return 16;
+    if (name == "tufte" || name == "editorial" || name == "academic" || name == "print") return 17;
+    if (name == "gem" || name == "atari" || name == "atarist" || name == "tos") return 18;
+    if (name == "omarchy" || name == "hypr" || name == "hyprland" || name == "dhh" || name == "arch") return 19;
     return 0; // mica
 }
 
@@ -131,6 +156,23 @@ static DemoTheme build_theme(int idx)
         t.accent_hover   = rgb_hex(0x1F7AE6);
         t.accent_active  = rgb_hex(0x0550AE);
         t.accent_text    = rgb_hex(0xFFFFFF);
+    } else if (idx == 5) { // omarchy — Tokyo Night obsidian-plum + crimson-rose #F7768E & purple #BB9AF7
+        t.bg_clear       = rgb_hex(0x160E24);
+        t.card_bg        = rgb_hex(0x1A1B26, 0.98f);
+        t.card_border    = rgb_hex(0xF7768E);
+        t.surface        = rgb_hex(0x211F32);
+        t.surface_hover  = rgb_hex(0x2A243D);
+        t.surface_active = rgb_hex(0x312848);
+        t.well_bg        = rgb_hex(0x14131E);
+        t.border         = rgb_hex(0x3D3557);
+        t.text           = rgb_hex(0xE2DCF5);
+        t.text_muted     = rgb_hex(0x9489B3);
+        t.heading        = rgb_hex(0xF7768E);
+        t.accent         = rgb_hex(0xF7768E);
+        t.accent2        = rgb_hex(0xBB9AF7);
+        t.accent_hover   = rgb_hex(0xFF94A8);
+        t.accent_active  = rgb_hex(0xDC5570);
+        t.accent_text    = rgb_hex(0x14101C);
     } else { // tokyo (default)
         t.bg_clear       = rgb_hex(0x0C0F1B);
         t.card_bg        = rgb_hex(0x171C2F, 0.96f);
@@ -270,6 +312,122 @@ static void apply_sdl_kitty_theme(int theme_idx, int style_idx, float scale, ImV
         c[ImGuiCol_Border]        = t.accent2;
         c[ImGuiCol_TitleBgActive] = ImVec4(t.accent2.x * 0.28f, t.accent2.y * 0.28f, t.accent2.z * 0.28f, 0.96f);
         break;
+    case 6: // beos — golden yellow folder-tab titlebar + crisp 0px bevels
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 1.5f; s.FrameBorderSize = 1.25f;
+        c[ImGuiCol_TitleBg]       = rgb_hex(0xD9AE20);
+        c[ImGuiCol_TitleBgActive] = rgb_hex(0xFFCC00);
+        c[ImGuiCol_Border]        = rgb_hex(0x202226);
+        clear_color = t.is_light ? rgb_hex(0x336699) : rgb_hex(0x132234);
+        break;
+    case 7: // teenage — Dieter Rams / OP-1 anodized chassis + orange hardware accents
+        s.WindowRounding = 6.0f; s.ChildRounding = 4.0f; s.FrameRounding = 4.0f;
+        s.PopupRounding  = 6.0f; s.GrabRounding  = 4.0f; s.TabRounding   = 4.0f;
+        s.WindowBorderSize = 1.25f; s.FrameBorderSize = 1.0f;
+        c[ImGuiCol_CheckMark]       = rgb_hex(0xFF5500);
+        c[ImGuiCol_SliderGrab]      = rgb_hex(0xFF5500);
+        c[ImGuiCol_SliderGrabActive]= rgb_hex(0xFF7733);
+        c[ImGuiCol_TabSelected]     = ImVec4(1.0f, 0.33f, 0.0f, 0.45f);
+        clear_color = t.is_light ? rgb_hex(0xD3D1CB) : rgb_hex(0x111215);
+        break;
+    case 8: // brutal — Neo-Brutalist pop: thick 2.5px ink borders + bold accent header
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.5f; s.FrameBorderSize = 2.0f;
+        c[ImGuiCol_Border]        = rgb_hex(0x000000);
+        c[ImGuiCol_TitleBgActive] = t.accent;
+        clear_color = t.is_light ? rgb_hex(0xF3EFE0) : rgb_hex(0x262C3F);
+        break;
+    case 9: // lcars — Star Trek LCARS: pill frames + warm amber/lavender rails
+        s.WindowRounding = 16.0f; s.ChildRounding = 10.0f; s.FrameRounding = 12.0f;
+        s.PopupRounding  = 12.0f; s.GrabRounding  = 12.0f; s.TabRounding   = 10.0f;
+        s.WindowBorderSize = 2.0f; s.FrameBorderSize = 1.0f;
+        c[ImGuiCol_TitleBg]       = rgb_hex(0xCC99CC);
+        c[ImGuiCol_TitleBgActive] = rgb_hex(0xFF9900);
+        c[ImGuiCol_Border]        = rgb_hex(0xFF9900);
+        c[ImGuiCol_CheckMark]     = rgb_hex(0xFF9900);
+        c[ImGuiCol_SliderGrab]    = rgb_hex(0xFF9900);
+        clear_color = t.is_light ? rgb_hex(0xF5F2EA) : rgb_hex(0x000000);
+        break;
+    case 10: // sgi — IRIX 4Dwm Indigo Magic workstation
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.5f; s.FrameBorderSize = 1.5f;
+        c[ImGuiCol_TitleBgActive] = t.is_light ? rgb_hex(0x6D8BA0) : rgb_hex(0x2F4B60);
+        clear_color = t.is_light ? rgb_hex(0x4E727D) : rgb_hex(0x10222A);
+        break;
+    case 11: // eink — 1-bit crisp ink System 1 / Playdate
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.0f; s.FrameBorderSize = 1.75f;
+        c[ImGuiCol_Border]        = t.is_light ? rgb_hex(0x0E0E0E) : rgb_hex(0xECF0F6);
+        clear_color = t.is_light ? rgb_hex(0xF3F0E6) : rgb_hex(0x0D0F14);
+        break;
+    case 12: // motif — Solaris CDE / OSF Motif chunky 3D borders
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.5f; s.FrameBorderSize = 1.75f;
+        c[ImGuiCol_TitleBgActive] = t.is_light ? rgb_hex(0x8899AA) : rgb_hex(0x364454);
+        clear_color = t.is_light ? rgb_hex(0x557582) : rgb_hex(0x17212B);
+        break;
+    case 13: // blueprint — architectural CAD drafting sheet
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 1.5f; s.FrameBorderSize = 1.0f;
+        c[ImGuiCol_WindowBg]      = t.is_light ? rgb_hex(0xFAF7EE, 0.96f) : rgb_hex(0x0C2D57, 0.96f);
+        c[ImGuiCol_Border]        = t.is_light ? rgb_hex(0x1D4E89) : rgb_hex(0x90CDF4);
+        clear_color = t.is_light ? rgb_hex(0xF4F0E4) : rgb_hex(0x092446);
+        break;
+    case 14: // scope — Tektronix phosphor CRT oscilloscope
+        s.WindowRounding = 10.0f; s.ChildRounding = 4.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 6.0f;  s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 1.75f; s.FrameBorderSize = 1.25f;
+        c[ImGuiCol_WindowBg]      = t.is_light ? rgb_hex(0xF2F7F2, 0.96f) : rgb_hex(0x06140D, 0.96f);
+        c[ImGuiCol_Border]        = t.is_light ? rgb_hex(0x15803D) : rgb_hex(0x4ADE80);
+        c[ImGuiCol_CheckMark]     = t.is_light ? rgb_hex(0x15803D) : rgb_hex(0x4ADE80);
+        c[ImGuiCol_PlotLines]     = t.is_light ? rgb_hex(0x15803D) : rgb_hex(0x4ADE80);
+        clear_color = t.is_light ? rgb_hex(0xECF3EC) : rgb_hex(0x040B07);
+        break;
+    case 15: // amiga — Amiga Workbench 2/3 embossed bevels + Amiga blue titlebar
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.0f; s.FrameBorderSize = 1.5f;
+        c[ImGuiCol_TitleBgActive] = t.is_light ? rgb_hex(0x5280C2) : t.accent;
+        clear_color = t.is_light ? rgb_hex(0x959CA8) : rgb_hex(0x161B24);
+        break;
+    case 16: // win95 — Windows 95 Chicago teal desk + classic navy titlebar
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.0f; s.FrameBorderSize = 1.5f;
+        c[ImGuiCol_TitleBgActive] = t.is_light ? rgb_hex(0x000080) : t.accent;
+        clear_color = t.is_light ? rgb_hex(0x008080) : rgb_hex(0x082B2E);
+        break;
+    case 17: // tufte — archival cotton book print, minimal borders
+        s.WindowRounding = 2.0f; s.ChildRounding = 2.0f; s.FrameRounding = 2.0f;
+        s.PopupRounding  = 2.0f; s.GrabRounding  = 2.0f; s.TabRounding   = 2.0f;
+        s.WindowBorderSize = 1.0f; s.FrameBorderSize = 0.0f;
+        c[ImGuiCol_WindowBg]      = t.is_light ? rgb_hex(0xFAF7F0, 0.98f) : rgb_hex(0x141311, 0.98f);
+        clear_color = t.is_light ? rgb_hex(0xFAF7F0) : rgb_hex(0x141311);
+        break;
+    case 18: // gem — Atari ST GEM / TOS AES sage-green desk + 1px razor black border
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 1.5f; s.FrameBorderSize = 1.25f;
+        c[ImGuiCol_Border]        = t.is_light ? rgb_hex(0x000000) : rgb_hex(0xC8EAD4);
+        clear_color = t.is_light ? rgb_hex(0x63A375) : rgb_hex(0x13261E);
+        break;
+    case 19: // omarchy — Arch + Hyprland + Waybar + Walker: razor-sharp 0px + crimson-rose/purple border
+        s.WindowRounding = 0.0f; s.ChildRounding = 0.0f; s.FrameRounding = 0.0f;
+        s.PopupRounding  = 0.0f; s.GrabRounding  = 0.0f; s.TabRounding   = 0.0f;
+        s.WindowBorderSize = 2.0f; s.FrameBorderSize = 1.0f;
+        c[ImGuiCol_WindowBg]      = t.is_light ? rgb_hex(0xF7F4FA, 0.98f) : rgb_hex(0x1A1B26, 0.98f);
+        c[ImGuiCol_Border]        = t.is_light ? rgb_hex(0xD20F39) : rgb_hex(0xF7768E);
+        c[ImGuiCol_TitleBgActive] = t.is_light ? rgb_hex(0xDFD7EA) : rgb_hex(0x14121E);
+        c[ImGuiCol_CheckMark]     = t.is_light ? rgb_hex(0x8839EF) : rgb_hex(0xBB9AF7);
+        c[ImGuiCol_SliderGrab]    = t.is_light ? rgb_hex(0xD20F39) : rgb_hex(0xF7768E);
+        clear_color = t.is_light ? rgb_hex(0xE8DFE9) : rgb_hex(0x160E24);
+        break;
     default: // mica — modern flat elevation
         s.WindowRounding = 8.0f;
         s.ChildRounding  = 6.0f;
@@ -286,7 +444,9 @@ static void apply_sdl_kitty_theme(int theme_idx, int style_idx, float scale, ImV
     s.FontScaleDpi = scale;
     s.FontSizeBase = 17.0f;
     ImGui::GetStyle() = s;
-    clear_color = t.bg_clear;
+    if (style_idx < 6) {
+        clear_color = t.bg_clear;
+    }
 }
 
 } // namespace

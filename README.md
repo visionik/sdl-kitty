@@ -37,20 +37,22 @@ sdlk play video.mp4          # play local videos, URLs, live webcam (`sdlk play 
 sdlk run ffplay video.mp4    # run unmodified SDL2/SDL3 binaries with SDL_VIDEO_DRIVER=kitty
 sdlk ask "Pick?" "A|Sub|a.png" "B|Sub"  # Retina picker card (Geist font, '/' fuzzy search, live PNG previews)
 job | sdlk progress "Title"  # Retina progress card (liquid-gradient dual bars, throughput sparkline, vector icons)
+sdlk styles                  # OS Time Machine: browse & live-preview all 20 UI eras (1968-2026) with Auto-Tour
+ping -i 0.35 1.1.1.1 | awk -F'time=' '/time=/{print $2+0; fflush()}' | sdlk chart --live --unit ms "Live Ping"
 sdlk bench --quick           # benchmark your live terminal across transports
 sdlk doctor                  # probe Kitty graphics & keyboard support + MAME linkage
 ```
 
 ![sdlk ask with '/' fuzzy search & live Retina preview pane alongside sdlk progress with liquid-gradient bars and live throughput sparkline](docs/assets/widgets.png)
 
-### Standalone Retina `gum` Drop-In (`alias gum='sdlk gum'`) + 6 Live UI Styles
+### Standalone Retina `gum` Drop-In (`alias gum='sdlk gum'`) + 20 Live UI Styles
 
 `sdlk` includes a **100% standalone, zero-external-dependency** Retina pixel-GUI replacement for all **14 Charm `gum` subcommands** — flowing **inline directly below your terminal text at exact 1:1 physical Retina pixels** without wiping scrollback (`SDLK_CENTER=1` or `SDLK_FULLSCREEN=1` to center/fullscreen). Every widget features syntax highlighting, live PNG/code previews, rich Markdown cards, sortable CSV/TSV tables, click-to-caret multi-line editing, automatic plain-TTY / piped fallback, and **orthogonal live switching**:
-- **`Ctrl+Y`** cycles **6 unmistakable UI design languages** (`mica`, `aqua`, `platinum`, `cube`, `minimal`, `neon`) — or pass `--style <name>` / `sdlk config set style <name>`
-- **`Ctrl+T`** cycles **5 color themes** (`tokyo`, `catppuccin`, `nord`, `amber`, `light`)
+- **`Ctrl+Y`** cycles **20 unmistakable UI design languages** (`mica`, `aqua`, `platinum`, `cube`, `minimal`, `neon`, `beos`, `teenage`, `brutal`, `lcars`, `sgi`, `eink`, `motif`, `blueprint`, `scope`, `amiga`, `win95`, `tufte`, `gem`, `omarchy`) — or pass `--style <name>` / `sdlk config set style <name>`
+- **`Ctrl+T`** cycles **6 color themes** (`tokyo`, `catppuccin`, `nord`, `amber`, `light`, `omarchy`)
 - **`Ctrl+S`** saves your active style + theme to `~/.config/sdl-kitty/env`
 
-![6 live-switchable sdlk UI styles: Mica, Aqua, Platinum, Cube, Minimal, and Neon](docs/assets/styles-showcase.png)
+![20 live-switchable sdlk UI styles: Mica, Aqua, Platinum, Cube, Minimal, Neon, BeOS, Teenage, Brutal, LCARS, SGI IRIX, E-Ink, Motif CDE, Blueprint, Scope CRT, Amiga WB, Win95, Tufte, Atari GEM, and Omarchy](docs/assets/styles-showcase.png)
 
 ```bash
 alias gum='sdlk gum'
@@ -84,7 +86,7 @@ flowchart LR
     subgraph Apps["Apps & Retina CLI"]
         A1["SDL2 Apps (MAME, ffplay)"]
         A2["SDL3 Apps (Dear ImGui, Nuklear, Demos)"]
-        A3["sdlk CLI (14/14 gum drop-ins, sdlk play, 6 live UI styles)"]
+        A3["sdlk CLI (14/14 gum drop-ins, sdlk play, 20 live UI styles)"]
     end
 
     subgraph Intercept["Zero-Modification Interception"]
@@ -122,7 +124,7 @@ flowchart LR
 flowchart TD
     F["SDL_UpdateWindowSurface / SDL_RenderPresent"] --> D["SIMD Tile-Diff (ARM64 NEON / x86_64 AVX2)"]
     D -->|"0 changed tiles"| SKIP["Skip Present (0.029 ms)"]
-    D -->|"Scrolled + a=c capable"| SC["Ping-Pong a=c Scroll-Compose + Edge Patch"]
+    D -->|"Scrolled + a=c capable"| SC["ROI / Ping-Pong / Single-Frame Disjoint-Strip a=c + Edge Patch (-85-92% wire)"]
     D -->|"Sparse dirty + a=f capable"| AF["Multi-Rect a=f Dirty Edit (0.046 ms, -93% wire)"]
     D -->|"Full frame"| FULL{"Local SHM available?"}
     FULL -->|"Yes (Ghostty, Kitty, iTerm2)"| SHM["POSIX SHM t=s (0.13-0.30 ms; ping-pong on macOS Kitty)"]
@@ -309,7 +311,7 @@ On macOS, `DYLD_LIBRARY_PATH=…/build/third_party/SDL` also works for apps that
 | `SDL_KITTY_HUD=1\|SPEC` | Show live glassmorphic performance HUD (`F12` toggles, `Shift+F12` cycles corners; `pos=top-right\|top-left\|bottom-left\|bottom-right;theme=tokyo\|catppuccin\|amber\|nord\|light`) |
 | `SDL_KITTY_CAPTURE_DIR=DIR` | Output directory for `F10` lossless PNG screenshots & `Shift+F10` MP4 video capture (default `~/Pictures/sdl-kitty`) |
 | `SDL_KITTY_OVERLAY=SPEC` | Translucent Geist-TTF HUD toast over any SDL app: `pos=bottom\|top\|center\|...;delay=0.3s;duration=30s;fade=0.6s;toggle=F1;file=/path;theme=tokyo\|amber\|nord\|light;text=Line 1\nLine 2` |
-| `SDL_KITTY_ASK_THEME` / `STYLE` / `FONT_SIZE` / `FONT` | Customize `sdlk` widgets: 5 themes (`tokyo`, `catppuccin`, `nord`, `amber`, `light`), 6 UI styles (`mica`, `aqua`, `platinum`, `cube`, `minimal`, `neon`), default embedded Geist font |
+| `SDL_KITTY_ASK_THEME` / `STYLE` / `FONT_SIZE` / `FONT` | Customize `sdlk` widgets: 6 themes (`tokyo`, `catppuccin`, `nord`, `amber`, `light`, `omarchy`), 20 UI styles (`mica`, `aqua`, `platinum`, `cube`, `minimal`, `neon`, `beos`, `teenage`, `brutal`, `lcars`, `sgi`, `eink`, `motif`, `blueprint`, `scope`, `amiga`, `win95`, `tufte`, `gem`, `omarchy`), default embedded Geist font |
 | `SDLK_CENTER=1` / `SDLK_FULLSCREEN=1` | Override default inline 1:1 physical Retina strip positioning for interactive `sdlk` widgets |
 | `SDL_KITTY_PINGPONG=0\|1` | Double-buffer image IDs (`i=1 <-> i=2`) on full `a=T` frames (auto-enabled on macOS Kitty) |
 | `SDL_KITTY_FB_MAX` / `FB_FIXED` | Cap or fix framebuffer size |

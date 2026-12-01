@@ -86,6 +86,6 @@ if(Python3_FOUND)
     add_test(NAME kitty_sdlk_widgets_test
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tests/kitty_sdlk_widgets_test.py"
               "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:sdl_kitty_ask>")
-    set_tests_properties(kitty_sdlk_widgets_test PROPERTIES TIMEOUT 45)
+    set_tests_properties(kitty_sdlk_widgets_test PROPERTIES TIMEOUT 150)
   endif()
 endif()
