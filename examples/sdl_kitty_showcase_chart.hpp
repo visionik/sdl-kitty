@@ -170,43 +170,45 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImDrawList *dl = ImGui::GetWindowDrawList();
         const ImVec2 wp = vp->WorkPos;
         const ImVec2 ws = vp->WorkSize;
-        const float side_w = clampf(ws.x * 0.30f, 240.0f, 360.0f);
+        const float dpi = clampf(font_size / 30.0f, 0.85f, 2.0f);
+        const float min_side = std::min(240.0f * dpi, ws.x * 0.34f);
+        const float side_w = clampf(ws.x * 0.30f, min_side, 380.0f * dpi);
 
         /* --- Left Sidebar: Chronological OS Timeline (1968 -> 2026) --- */
         const ImVec2 sb0 = wp;
         const ImVec2 sb1(wp.x + side_w, wp.y + ws.y);
         dl->AddRectFilled(sb0, sb1, u32(rgb_hex(0x0D101B)));
-        dl->AddLine(ImVec2(sb1.x, sb0.y), ImVec2(sb1.x, sb1.y), u32(rgb_hex(0x28304C)), 1.2f);
+        dl->AddLine(ImVec2(sb1.x, sb0.y), ImVec2(sb1.x, sb1.y), u32(rgb_hex(0x28304C)), 1.2f * dpi);
 
-        const float pad = 16.0f;
-        const float hdr_sz = clampf(font_size * 0.78f, 16.0f, 24.0f);
-        const float sub_sz = clampf(font_size * 0.54f, 12.0f, 16.0f);
-        const float row_sz = clampf(font_size * 0.62f, 13.0f, 18.0f);
-        const float yr_sz  = clampf(font_size * 0.50f, 11.0f, 14.0f);
+        const float pad = 16.0f * dpi;
+        const float hdr_sz = clampf(font_size * 0.78f, 16.0f * dpi, 26.0f * dpi);
+        const float sub_sz = clampf(font_size * 0.54f, 12.0f * dpi, 17.0f * dpi);
+        const float row_sz = clampf(font_size * 0.62f, 13.0f * dpi, 19.0f * dpi);
+        const float yr_sz  = clampf(font_size * 0.50f, 11.0f * dpi, 15.0f * dpi);
         ImFont *sb_font = g_era_fonts.sans ? g_era_fonts.sans : base_font;
         ImFont *mono_f  = g_era_fonts.mono ? g_era_fonts.mono : sb_font;
 
-        dl->AddText(sb_font, hdr_sz, ImVec2(sb0.x + pad, sb0.y + 14.0f), u32(rgb_hex(0xECF1FF)), "OS Time Machine");
+        dl->AddText(sb_font, hdr_sz, ImVec2(sb0.x + pad, sb0.y + 14.0f * dpi), u32(rgb_hex(0xECF1FF)), "OS Time Machine");
         char sub_hdr[96];
         std::snprintf(sub_hdr, sizeof(sub_hdr), "20 eras · 1968–2026%s", auto_tour ? " · AUTO-TOUR" : "");
-        dl->AddText(sb_font, sub_sz, ImVec2(sb0.x + pad, sb0.y + 16.0f + hdr_sz + 3.0f),
+        dl->AddText(sb_font, sub_sz, ImVec2(sb0.x + pad, sb0.y + 16.0f * dpi + hdr_sz + 3.0f * dpi),
                     u32(auto_tour ? rgb_hex(0xF7768E) : rgb_hex(0x8D9BBF)), sub_hdr);
 
-        const float list_y0 = sb0.y + 16.0f + hdr_sz + sub_sz + 14.0f;
-        const float foot_h  = 66.0f;
+        const float list_y0 = sb0.y + 16.0f * dpi + hdr_sz + sub_sz + 14.0f * dpi;
+        const float foot_h  = 66.0f * dpi;
         const float list_h  = std::max(80.0f, (sb1.y - foot_h) - list_y0);
 
-        dl->AddLine(ImVec2(sb0.x + pad, list_y0 - 6.0f), ImVec2(sb1.x - pad, list_y0 - 6.0f),
-                    u32(rgb_hex(0x232A42)), 1.0f);
+        dl->AddLine(ImVec2(sb0.x + pad, list_y0 - 6.0f * dpi), ImVec2(sb1.x - pad, list_y0 - 6.0f * dpi),
+                    u32(rgb_hex(0x232A42)), 1.0f * dpi);
 
-        ImGui::SetCursorScreenPos(ImVec2(sb0.x + 8.0f, list_y0));
-        ImGui::BeginChild("##tm_eras", ImVec2(side_w - 16.0f, list_h), 0,
+        ImGui::SetCursorScreenPos(ImVec2(sb0.x + 8.0f * dpi, list_y0));
+        ImGui::BeginChild("##tm_eras", ImVec2(side_w - 16.0f * dpi, list_h), 0,
                           ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
         ImDrawList *ldl = ImGui::GetWindowDrawList();
         const ImVec2 lorig = ImGui::GetCursorScreenPos();
-        const float lw = side_w - 16.0f;
-        const float rh = std::max(34.0f, row_sz * 1.95f);
-        const float rgap = 3.0f;
+        const float lw = side_w - 16.0f * dpi;
+        const float rh = std::max(34.0f * dpi, row_sz * 1.95f);
+        const float rgap = 3.0f * dpi;
         const float rstep = rh + rgap;
         ImGui::Dummy(ImVec2(lw, (float)kNumStyles * rstep));
 
@@ -269,14 +271,14 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
         /* Sidebar Footer: active theme + era font + controls */
         const float fy = sb1.y - foot_h;
-        dl->AddLine(ImVec2(sb0.x + pad, fy), ImVec2(sb1.x - pad, fy), u32(rgb_hex(0x232A42)), 1.0f);
+        dl->AddLine(ImVec2(sb0.x + pad, fy), ImVec2(sb1.x - pad, fy), u32(rgb_hex(0x232A42)), 1.0f * dpi);
         char meta1[96], meta2[96];
         std::snprintf(meta1, sizeof(meta1), "Theme [T]: %s   Font: %s",
                       kThemeLabels[theme_idx], font_label_for_style(g_ui_style));
         std::snprintf(meta2, sizeof(meta2), "Up/Dn Era · A Tour · Enter Save · Esc");
-        draw_text_ellipsis(dl, sb_font, sub_sz * 0.92f, ImVec2(sb0.x + pad, fy + 10.0f),
+        draw_text_ellipsis(dl, sb_font, sub_sz * 0.92f, ImVec2(sb0.x + pad, fy + 10.0f * dpi),
                            side_w - pad * 2.0f, u32(rgb_hex(0x7DCFFF)), meta1);
-        draw_text_ellipsis(dl, sb_font, sub_sz * 0.88f, ImVec2(sb0.x + pad, fy + 34.0f),
+        draw_text_ellipsis(dl, sb_font, sub_sz * 0.88f, ImVec2(sb0.x + pad, fy + 34.0f * dpi),
                            side_w - pad * 2.0f, u32(rgb_hex(0x8D9BBF)), meta2);
 
         /* --- Right Pane: FULL-FIDELITY LIVE INTERACTIVE ERA PREVIEW --- */
@@ -290,16 +292,16 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImVec2 cmin, cmax;
         draw_glass_frame(dl, pv_pos, pv_sz, prev_theme, cmin, cmax);
 
-        const float ip_x = clampf((cmax.x - cmin.x) * 0.045f, 16.0f, 34.0f);
-        const float ip_y = clampf((cmax.y - cmin.y) * 0.040f, 14.0f, 28.0f);
+        const float ip_x = clampf((cmax.x - cmin.x) * 0.045f, 16.0f * dpi, 36.0f * dpi);
+        const float ip_y = clampf((cmax.y - cmin.y) * 0.040f, 14.0f * dpi, 30.0f * dpi);
         const float ix0 = cmin.x + ip_x;
         const float ix1 = cmax.x - ip_x;
         const float iw  = std::max(100.0f, ix1 - ix0);
         float y = cmin.y + ip_y;
 
         /* Header with Era Year + Title + Era Font Pill */
-        const float t_sz = clampf(font_size * 0.92f, 18.0f, 30.0f);
-        const float s_sz = clampf(font_size * 0.58f, 12.0f, 18.0f);
+        const float t_sz = clampf(font_size * 0.92f, 18.0f * dpi, 32.0f * dpi);
+        const float s_sz = clampf(font_size * 0.58f, 12.0f * dpi, 19.0f * dpi);
         const float mark_w = draw_styled_header_mark(dl, ix0, y, t_sz * 1.15f, prev_theme);
         char ptitle[96];
         std::snprintf(ptitle, sizeof(ptitle), "%s · %s", era.year, era.era_title);
@@ -307,28 +309,28 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         const float b_sz = s_sz * 0.92f;
         const float bw_est = era_font->CalcTextSizeA(b_sz, FLT_MAX, 0.0f, flbl).x + b_sz * 1.25f;
         draw_text_ellipsis(dl, era_font, t_sz, ImVec2(ix0 + mark_w, y),
-                           std::max(80.0f, iw - mark_w - bw_est - 12.0f), u32(prev_theme.text), ptitle);
+                           std::max(80.0f, iw - mark_w - bw_est - 12.0f * dpi), u32(prev_theme.text), ptitle);
         draw_pill_badge(dl, era_font, b_sz, ImVec2(ix1 - bw_est, y + (t_sz - b_sz * 1.48f) * 0.5f),
                         flbl, with_alpha(prev_theme.surface, 0.90f), prev_theme.border, prev_theme.text_muted);
-        y += t_sz + 6.0f;
+        y += t_sz + 6.0f * dpi;
         draw_text_ellipsis(dl, era_font, s_sz, ImVec2(ix0, y), iw, u32(prev_theme.text_muted), era.tagline);
-        y += s_sz + 14.0f;
+        y += s_sz + 14.0f * dpi;
 
         /* Sample styled search/command bar */
-        const float sb_h = clampf(font_size * 1.28f, 30.0f, 40.0f);
+        const float sb_h = clampf(font_size * 1.28f, 30.0f * dpi, 42.0f * dpi);
         draw_styled_search_bar(dl, ImVec2(ix0, y), ImVec2(ix1, y + sb_h), prev_theme, true);
         char cmd_hint[96];
         std::snprintf(cmd_hint, sizeof(cmd_hint), "sdlk ask --style %s --theme %s ...",
                       kStyleNames[era.style_idx], kThemeNames[theme_idx]);
-        draw_text_ellipsis(dl, era_font, s_sz * 1.02f, ImVec2(ix0 + 14.0f, y + (sb_h - s_sz) * 0.5f),
-                           iw - 28.0f, u32(prev_theme.text_muted), cmd_hint);
-        y += sb_h + 12.0f;
+        draw_text_ellipsis(dl, era_font, s_sz * 1.02f, ImVec2(ix0 + 14.0f * dpi, y + (sb_h - s_sz) * 0.5f),
+                           iw - 28.0f * dpi, u32(prev_theme.text_muted), cmd_hint);
+        y += sb_h + 12.0f * dpi;
 
         /* Sample interactive styled well with 3 selectable rows */
-        const float btn_h = clampf(font_size * 1.40f, 34.0f, 44.0f);
-        const float prog_h = clampf(font_size * 0.62f, 14.0f, 20.0f);
-        const float bot_reserve = btn_h + prog_h + 36.0f;
-        const float well_h = std::max(120.0f, (cmax.y - ip_y - bot_reserve) - y);
+        const float btn_h = clampf(font_size * 1.40f, 34.0f * dpi, 46.0f * dpi);
+        const float prog_h = clampf(font_size * 0.62f, 14.0f * dpi, 22.0f * dpi);
+        const float bot_reserve = btn_h + prog_h + 36.0f * dpi;
+        const float well_h = std::max(120.0f * dpi, (cmax.y - ip_y - bot_reserve) - y);
         const ImVec2 w0(ix0, y), w1(ix1, y + well_h);
         draw_styled_well(dl, w0, w1, prev_theme, true);
 
@@ -340,9 +342,9 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             "us-west-2 · 44ms · GPU pool",
             "ap-south-1 · 8ms · global"
         };
-        const float item_pad = 10.0f;
-        const float item_gap = 6.0f;
-        const float item_h = clampf((well_h - item_pad * 2.0f - item_gap * 2.0f) / 3.0f, 36.0f, 70.0f);
+        const float item_pad = 10.0f * dpi;
+        const float item_gap = 6.0f * dpi;
+        const float item_h = clampf((well_h - item_pad * 2.0f - item_gap * 2.0f) / 3.0f, 36.0f * dpi, 76.0f * dpi);
         const float t_py = w0.y + item_pad + (float)preview_sel_row * (item_h + item_gap);
         if (anim_prev_y < 0.0f) anim_prev_y = t_py;
         else anim_prev_y += (t_py - anim_prev_y) * (1.0f - std::exp(-24.0f * dt));
@@ -360,8 +362,8 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
                 preview_sel_row = r;
             }
             const bool is_sel = (r == preview_sel_row);
-            const float ind_r = clampf(font_size * 0.28f, 7.0f, 11.0f);
-            const ImVec2 ind_c(rp.x + 18.0f + ind_r, rp.y + item_h * 0.5f);
+            const float ind_r = clampf(font_size * 0.28f, 7.0f * dpi, 12.0f * dpi);
+            const ImVec2 ind_c(rp.x + 18.0f * dpi + ind_r, rp.y + item_h * 0.5f);
             draw_styled_radio_indicator(dl, ind_c, ind_r, prev_theme, is_sel, is_sel, false);
 
             char knum[4];
@@ -369,35 +371,35 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
             const float kc_sz = s_sz * 0.92f;
             const float kh = kc_sz * 1.42f;
             const float kw = std::max(kh, era_font->CalcTextSizeA(kc_sz, FLT_MAX, 0.0f, knum).x + kc_sz * 0.84f);
-            draw_keycap(dl, era_font, kc_sz, ImVec2(rp1.x - 12.0f - kw, rp.y + (item_h - kh) * 0.5f),
+            draw_keycap(dl, era_font, kc_sz, ImVec2(rp1.x - 12.0f * dpi - kw, rp.y + (item_h - kh) * 0.5f),
                         knum, prev_theme, is_sel);
 
-            const float tx = ind_c.x + ind_r + 14.0f;
-            const float tmax = std::max(40.0f, (rp1.x - 24.0f - kw) - tx);
-            const float l_sz = clampf(font_size * 0.68f, 14.0f, 22.0f);
-            const float ss_sz = clampf(font_size * 0.50f, 11.0f, 15.0f);
-            const float ty = rp.y + (item_h - (l_sz + ss_sz + 3.0f)) * 0.5f;
+            const float tx = ind_c.x + ind_r + 14.0f * dpi;
+            const float tmax = std::max(40.0f, (rp1.x - 24.0f * dpi - kw) - tx);
+            const float l_sz = clampf(font_size * 0.68f, 14.0f * dpi, 23.0f * dpi);
+            const float ss_sz = clampf(font_size * 0.50f, 11.0f * dpi, 16.0f * dpi);
+            const float ty = rp.y + (item_h - (l_sz + ss_sz + 3.0f * dpi)) * 0.5f;
             draw_text_ellipsis(dl, era_font, l_sz, ImVec2(tx, ty), tmax, u32(prev_theme.text), kSampleLabels[r]);
-            draw_text_ellipsis(dl, era_font, ss_sz, ImVec2(tx, ty + l_sz + 3.0f), tmax,
+            draw_text_ellipsis(dl, era_font, ss_sz, ImVec2(tx, ty + l_sz + 3.0f * dpi), tmax,
                                u32(prev_theme.text_muted), kSampleSubs[r]);
         }
 
         /* Live animated era progress bar */
-        const float py = w1.y + 12.0f;
+        const float py = w1.y + 12.0f * dpi;
         const float pfrac = 0.52f + 0.36f * std::sin(now_sec * 1.35f);
         draw_liquid_bar(dl, ImVec2(ix0, py), ImVec2(ix1, py + prog_h), pfrac,
                         prev_theme.accent, prev_theme.accent2, prev_theme, now_sec, true, true);
 
         /* Bottom Action Row: Cancel + Apply Style */
         const float by = cmax.y - ip_y - btn_h;
-        const float b_w = clampf(iw * 0.24f, 110.0f, 160.0f);
+        const float b_w = clampf(iw * 0.24f, 110.0f * dpi, 175.0f * dpi);
         const ImVec2 ok0(ix1 - b_w, by), ok1(ix1, by + btn_h);
-        const ImVec2 ca0(ok0.x - 12.0f - b_w * 0.78f, by), ca1(ok0.x - 12.0f, by + btn_h);
+        const ImVec2 ca0(ok0.x - 12.0f * dpi - b_w * 0.78f, by), ca1(ok0.x - 12.0f * dpi, by + btn_h);
 
         ImGui::SetCursorScreenPos(ca0);
         if (ImGui::InvisibleButton("##tm_cancel", ImVec2(ca1.x - ca0.x, btn_h))) done = true;
         draw_styled_button(dl, ca0, ca1, prev_theme, false, ImGui::IsItemHovered(), now_sec);
-        const float btxt_sz = clampf(font_size * 0.62f, 13.0f, 19.0f);
+        const float btxt_sz = clampf(font_size * 0.62f, 13.0f * dpi, 20.0f * dpi);
         const ImVec2 csz = era_font->CalcTextSizeA(btxt_sz, FLT_MAX, 0.0f, "Close");
         dl->AddText(era_font, btxt_sz, ImVec2(ca0.x + (ca1.x - ca0.x - csz.x) * 0.5f, ca0.y + (btn_h - csz.y) * 0.5f),
                     u32(prev_theme.text), "Close");
@@ -1102,8 +1104,9 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         }
 
         /* Header: Title + Interactive Mode Tabs (Area/Line/Bar/Hist) */
-        const float h_sz = clampf(font_size * 0.96f, 18.0f, 32.0f);
-        const float s_sz = clampf(font_size * 0.56f, 12.0f, 17.0f);
+        const float cdpi = clampf(font_size / 30.0f, 0.85f, 2.0f);
+        const float h_sz = clampf(font_size * 0.96f, 18.0f * cdpi, 32.0f * cdpi);
+        const float s_sz = clampf(font_size * 0.56f, 12.0f * cdpi, 17.0f * cdpi);
         const float mark_w = draw_styled_header_mark(dl, ix0, y, h_sz * 1.1f, theme);
 
         static const char *const kChartTabs[4] = { "Area", "Line", "Bar", "Hist" };
@@ -1200,14 +1203,14 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         }
 
         /* Plot Well */
-        const float foot_h = cfg.static_print ? 4.0f : clampf(font_size * 1.15f, 26.0f, 34.0f);
+        const float foot_h = cfg.static_print ? 4.0f : clampf(font_size * 1.15f, 26.0f * cdpi, 34.0f * cdpi);
         const ImVec2 w0(ix0, y);
-        const ImVec2 w1(ix1, std::max(y + 120.0f, cmax.y - pad_y - foot_h - 8.0f));
+        const ImVec2 w1(ix1, std::max(y + 120.0f, cmax.y - pad_y - foot_h - 8.0f * cdpi));
         draw_styled_well(dl, w0, w1, theme, true);
 
         /* Inner plot margins for Y ticks & X labels */
-        const float tick_sz = clampf(font_size * 0.48f, 11.0f, 14.0f);
-        const float y_axis_w = clampf(iw * 0.09f, 54.0f, 82.0f);
+        const float tick_sz = clampf(font_size * 0.48f, 11.0f * cdpi, 14.0f * cdpi);
+        const float y_axis_w = clampf(iw * 0.09f, 54.0f * cdpi, 88.0f * cdpi);
         const float x_axis_h = tick_sz * 1.85f;
         const ImVec2 p0(w0.x + y_axis_w, w0.y + 16.0f);
         const ImVec2 p1(w1.x - 18.0f, w1.y - x_axis_h - 8.0f);
@@ -1605,7 +1608,7 @@ static int run_chart_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         /* Footer legend */
         if (!cfg.static_print) {
             const float fy = cmax.y - pad_y * 0.65f - foot_h;
-            const float hsz = clampf(font_size * 0.54f, 11.0f, 15.0f);
+            const float hsz = clampf(font_size * 0.54f, 11.0f * cdpi, 15.0f * cdpi);
             const float kh = hsz * 1.42f;
             const float ky = fy + (foot_h - kh) * 0.5f;
             const float ly = fy + (foot_h - hsz) * 0.5f;

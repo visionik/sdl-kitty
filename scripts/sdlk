@@ -791,18 +791,24 @@ run_imgui_ask() {
   return "$rc"
 }
 
-# Full-width 1:1 Retina panel runner (for --file-browser, --table, --write, --pager)
+# Full-pane resizable Retina panel runner (for --styles, --chart, --file-browser,
+# --table, --write, --pager). Uses alt-screen + dynamic SIGWINCH resize by default
+# so dragging/splitting/zooming the pane smoothly re-layouts the UI; set
+# SDLK_INLINE=1 (or explicit SDL_KITTY_VIEWPORT / SDL_KITTY_FB_FIXED) for an
+# inline fixed-height scrollback strip.
 run_imgui_panel() {
   local bin="${DEMOS_DIR}/sdl_kitty_ask"
   [ -x "$bin" ] || return 200
   local mode_hint="$1"
   shift
-  query_term_retina
-  compute_retina_strip 30
+
+  local use_inline=0
+  if [ "${SDLK_INLINE:-0}" = "1" ] || [ -n "${SDL_KITTY_VIEWPORT:-}" ] || [ -n "${SDL_KITTY_FB_FIXED:-}" ]; then
+    use_inline=1
+  fi
 
   local err_log="${SDL_KITTY_ASK_ERR:-/tmp/sdlk-ask.err}"
   export_sdl_env
-  _strip_begin_tty
 
   # On macOS Kitty, OpenGL 4.1 lacks glCopyImageSubData so partial a=f edits
   # can flicker during interactive widget redraws; full SHM a=T is rock-solid.
@@ -813,19 +819,34 @@ run_imgui_panel() {
 
   : >"$err_log"
   local rc=0
-  SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
-  SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
-  SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
-  SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-$STRIP_VP}" \
-  SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-$STRIP_FB}" \
-  SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
-  SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
-  SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
-  SDL_KITTY_DIRTY_BW="$dirty_bw_def" \
-  SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
-  SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
-    "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
-  _strip_end_tty
+  if [ "$use_inline" -eq 1 ]; then
+    query_term_retina
+    compute_retina_strip 30
+    _strip_begin_tty
+    SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
+    SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
+    SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-0}" \
+    SDL_KITTY_VIEWPORT="${SDL_KITTY_VIEWPORT:-$STRIP_VP}" \
+    SDL_KITTY_FB_FIXED="${SDL_KITTY_FB_FIXED:-$STRIP_FB}" \
+    SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-$STRIP_PLACE}" \
+    SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-$STRIP_FB_MAX}" \
+    SDL_KITTY_ASK_CELL_H="${SDL_KITTY_ASK_CELL_H:-$STRIP_CELL_H}" \
+    SDL_KITTY_DIRTY_BW="$dirty_bw_def" \
+    SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
+    SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
+      "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
+    _strip_end_tty
+  else
+    SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-kitty}" \
+    SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}" \
+    SDL_KITTY_ALTSCREEN="${SDL_KITTY_ALTSCREEN:-1}" \
+    SDL_KITTY_PLACE_CELLS="${SDL_KITTY_PLACE_CELLS:-1}" \
+    SDL_KITTY_FB_MAX="${SDL_KITTY_FB_MAX:-0}" \
+    SDL_KITTY_DIRTY_BW="$dirty_bw_def" \
+    SDL_KITTY_RESIZE_SETTLE_MS="${SDL_KITTY_RESIZE_SETTLE_MS:-40}" \
+    SDL_KITTY_LEAVE_IMAGES="${SDL_KITTY_LEAVE_IMAGES:-0}" \
+      "$bin" "$@" </dev/tty >/dev/tty 2>>"$err_log" || rc=$?
+  fi
   return "$rc"
 }
 
@@ -3700,15 +3721,27 @@ def deep_merge(base, over):
             out[k] = v
     return out
 
+by_id = {}
 resolved = []
 for r in rows:
-    name = r.get("name", "")
-    merged = deep_merge(defaults, r)
-    resolved.append({"name": name, "kitty": merged.get("kitty", {}), "keyboard": merged.get("keyboard", {}), "cell": merged.get("cell", {})})
+    rid = r.get("id", "")
+    parent = by_id.get(r.get("extends", ""), defaults) if r.get("extends") else defaults
+    merged = deep_merge(parent, r)
+    if rid:
+        by_id[rid] = merged
+    name = r.get("name") or rid
+    resolved.append({
+        "id": rid,
+        "name": name,
+        "extends": r.get("extends", ""),
+        "kitty": merged.get("kitty", {}),
+        "keyboard": merged.get("keyboard", {}),
+        "cell": merged.get("cell", {}),
+    })
 
 if filter_term:
     q = filter_term.lower()
-    matched = [r for r in resolved if r["name"].lower() == q or r["name"].lower().startswith(q)]
+    matched = [r for r in resolved if r["id"].lower() == q or r["name"].lower() == q or r["name"].lower().startswith(q) or r["id"].lower().startswith(q)]
     if not matched:
         if json_out:
             print(json.dumps({"ok": False, "error": f"unknown terminal: {filter_term}", "known": [r["name"] for r in resolved]}))
@@ -3721,7 +3754,7 @@ if json_out:
     print(json.dumps({"ok": True, "facts_path": facts_path, "detected_terminal": cur_term, "terminals": resolved}, separators=(",", ":")))
 else:
     print(f"Facts: {facts_path} (detected: {cur_term})")
-    print(f"{'TERMINAL':<14} {'STORAGE':>10} {'MAX_APC':>10} {'SHM':>4} {'a=f':>4} {'TMP':>4} {'Z-P':>4} {'TRN':>4}")
+    print(f"{'TERMINAL':<16} {'STORAGE':>10} {'MAX_APC':>10} {'SHM':>4} {'a=f':>4} {'TMP':>4} {'Z-P':>4} {'TRN':>4}")
     for r in resolved:
         k = r["kitty"]
         sb = k.get("storage_bytes", 0)
@@ -3732,7 +3765,8 @@ else:
         mb = k.get("max_escape_bytes", 0)
         mb_s = f"{mb//1024}KiB" if mb >= 1024 else (f"{mb}B" if mb else "unlim")
         b = lambda v: "yes" if v else "no"
-        print(f"{r['name']:<14} {sb_s:>10} {mb_s:>10} {b(k.get('shm')):>4} {b(k.get('frame_edit')):>4} {b(k.get('temp_file')):>4} {b(k.get('z_index_patches')):>4} {b(k.get('transient_images')):>4}")
+        label = f"  {r['name']}" if r.get("extends") else r["name"]
+        print(f"{label:<16} {sb_s:>10} {mb_s:>10} {b(k.get('shm')):>4} {b(k.get('frame_edit')):>4} {b(k.get('temp_file')):>4} {b(k.get('z_index_patches')):>4} {b(k.get('transient_images')):>4}")
 PY
 }
 

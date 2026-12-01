@@ -7569,6 +7569,10 @@ int main(int argc, char **argv)
             if (font_size > max_fit) font_size = max_fit;
             if (font_size > 34.0f) font_size = 34.0f;
             if (font_size < 22.0f) font_size = 22.0f;
+        } else if (fb_h >= 1600) {
+            font_size = clampf((float)fb_h / 38.0f, 42.0f, 56.0f);
+        } else if (fb_h >= 1200) {
+            font_size = 38.0f;
         } else if (fb_h >= 820) {
             font_size = 32.0f;
         } else if (fb_h >= 600) {
@@ -7581,7 +7585,7 @@ int main(int argc, char **argv)
 
     ImFontConfig fcfg;
     fcfg.OversampleH = 2;
-    fcfg.OversampleV = 1;
+    fcfg.OversampleV = 2;
     fcfg.PixelSnapH = true;
     ImFont *font = nullptr;
     bool used_custom_font = false;
