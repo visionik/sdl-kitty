@@ -3391,15 +3391,19 @@ EOF
 
 cmd_table() {
   local in_file="" sep="," title="Table" theme="" ui_style="" static_print=0 ret_col=0
+  local json_out=0 export_png="" export_size=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--return-column N] [--theme NAME] [--style NAME] ["Title"]
+Usage: cat data.csv | sdlk table [--separator CHAR] [--file PATH] [--print] [--json] [--export-png PATH [--size WxH]] [--return-column N] [--theme NAME] [--style NAME] ["Title"]
 
 Render an interactive Retina CSV/TSV table (clickable column sorting, '/' filter, smooth scroll)
 and print the selected row (or 1-based column with --return-column) to stdout.
-With --print: renders a static Retina table card straight into terminal scrollback.
+  --print            Render a static Retina table card straight into terminal scrollback
+  --json             Emit structured JSON (array of row objects with --print/non-TTY, or selected row object)
+  --export-png PATH  Render headless Retina PNG of the table (zero TTY)
+  --size WxH         Output pixel dimensions for --export-png (default: 1280x720)
 EOF
         return 0
         ;;
@@ -3408,6 +3412,11 @@ EOF
       -f|--file)           in_file="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --file=*)            in_file="${1#--file=}"; shift ;;
       -p|--print)          static_print=1; shift ;;
+      --json)              json_out=1; shift ;;
+      --export-png)        export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)      export_png="${1#--export-png=}"; shift ;;
+      --size)              export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)            export_size="${1#--size=}"; shift ;;
       --return-column)     ret_col="${2:-0}"; shift; [ $# -gt 0 ] && shift ;;
       --return-column=*)   ret_col="${1#--return-column=}"; shift ;;
       --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -3433,6 +3442,49 @@ EOF
   if [ ! -s "$in_file" ]; then
     [ -n "$tmp_in" ] && rm -f "$tmp_in"
     return 1
+  fi
+
+  if [ -n "$export_png" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      [ -n "$tmp_in" ] && rm -f "$tmp_in"
+      return 1
+    fi
+    export_sdl_env
+    local targs=(--table --input-file "$in_file" --separator "$sep" --export-png "$export_png")
+    [ -n "$export_size" ] && targs+=(--size "$export_size")
+    [ -n "$theme" ] && targs+=(--theme "$theme")
+    [ -n "$ui_style" ] && targs+=(--style "$ui_style")
+    local rc=0
+    "$bin" "${targs[@]}" "$title" || rc=$?
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
+  fi
+
+  if [ "$json_out" -eq 1 ] && { [ "$static_print" -eq 1 ] || ! can_use_gui_widget; }; then
+    python3 - "$in_file" "$sep" <<'PY'
+import csv, json, sys
+path, sep = sys.argv[1], sys.argv[2]
+with open(path, newline="", encoding="utf-8", errors="replace") as f:
+    reader = list(csv.reader(f, delimiter=sep[0] if sep else ","))
+if not reader:
+    print("[]")
+else:
+    hdr = [h.strip() for h in reader[0]]
+    rows = []
+    for r in reader[1:]:
+        if not any(c.strip() for c in r):
+            continue
+        obj = {}
+        for i, h in enumerate(hdr):
+            obj[h or f"col_{i}"] = r[i].strip() if i < len(r) else ""
+        rows.append(obj)
+    print(json.dumps(rows, separators=(",", ":")))
+PY
+    local rc=$?
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
   fi
 
   if can_use_gui_widget; then
@@ -3502,28 +3554,81 @@ EOF
   esac
 }
 
+_detect_split_backend() {
+  if [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1; then
+    printf 'tmux'
+  elif [ -n "${KITTY_WINDOW_ID:-}" ] && command -v kitty >/dev/null 2>&1; then
+    printf 'kitty'
+  elif [ -n "${WEZTERM_PANE:-}" ] && command -v wezterm >/dev/null 2>&1; then
+    printf 'wezterm'
+  elif [ -n "${REX_SESSION:-}" ] && command -v rex >/dev/null 2>&1; then
+    printf 'rex'
+  else
+    printf 'none'
+  fi
+}
+
 cmd_styles() {
-  local theme="" ui_style=""
+  local theme="" ui_style="" list_only=0 json_out=0 export_png="" export_size=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: sdlk styles [--theme NAME] [--style NAME]
+Usage: sdlk styles [--theme NAME] [--style NAME] [--list] [--json] [--export-png PATH [--size WxH]]
 
 Launch the interactive 60 FPS OS Time Machine (1968–2026) to preview all 20
 UI styles & era-authentic fonts live. Press A/Space for Auto-Tour, Left/Right
 or T to cycle color themes, and Enter to save your chosen style as default.
+
+  --list             Print all 20 styles and 6 themes without launching the GUI
+  --json             Emit structured JSON catalog of styles & themes (implies --list)
+  --export-png PATH  Render headless Retina PNG of the chosen style (zero TTY)
+  --size WxH         Output pixel dimensions for --export-png (default: 1280x720)
 EOF
         return 0
         ;;
+      --list|-l)          list_only=1; shift ;;
+      --json)             json_out=1; list_only=1; shift ;;
+      --export-png)       export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)     export_png="${1#--export-png=}"; shift ;;
+      --size)             export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)           export_size="${1#--size=}"; shift ;;
       --theme)            theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)          theme="${1#--theme=}"; shift ;;
       --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --style=*)          ui_style="${1#--style=}"; shift ;;
       --ui-style=*)       ui_style="${1#--ui-style=}"; shift ;;
-      *)                  shift ;;
+      *)                  err "Unknown option for styles: $1"; return 2 ;;
     esac
   done
+
+  if [ -n "$export_png" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      return 1
+    fi
+    export_sdl_env
+    local sargs=(--styles --export-png "$export_png")
+    [ -n "$export_size" ] && sargs+=(--size "$export_size")
+    [ -n "$theme" ] && sargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && sargs+=(--style "$ui_style")
+    "$bin" "${sargs[@]}" "OS Time Machine"
+    return $?
+  fi
+
+  if [ "$json_out" -eq 1 ]; then
+    cat <<'EOF'
+{"styles":[{"id":"mica","label":"Mica","era":"2026","family":"sans"},{"id":"aqua","label":"Aqua","era":"2001","family":"sans"},{"id":"platinum","label":"Platinum","era":"1997","family":"sans"},{"id":"cube","label":"NeXTSTEP","era":"1989","family":"sans"},{"id":"minimal","label":"Minimal","era":"2025","family":"sans"},{"id":"neon","label":"Neon","era":"1982","family":"mono"},{"id":"beos","label":"BeOS","era":"1998","family":"sans"},{"id":"teenage","label":"Teenage","era":"2020","family":"mono"},{"id":"brutal","label":"Brutal","era":"2024","family":"sans"},{"id":"lcars","label":"LCARS","era":"1987","family":"condensed"},{"id":"sgi","label":"SGI IRIX","era":"1995","family":"sans"},{"id":"eink","label":"E-Ink","era":"2012","family":"serif"},{"id":"motif","label":"Motif CDE","era":"1993","family":"sans"},{"id":"blueprint","label":"Blueprint","era":"1978","family":"mono"},{"id":"scope","label":"Oscilloscope","era":"1968","family":"mono"},{"id":"amiga","label":"Amiga Workbench","era":"1985","family":"mono"},{"id":"win95","label":"Windows 95","era":"1995","family":"sans"},{"id":"tufte","label":"Tufte","era":"1983","family":"serif"},{"id":"gem","label":"Atari GEM","era":"1985","family":"mono"},{"id":"omarchy","label":"Omarchy","era":"2026","family":"mono"}],"themes":["tokyo","catppuccin","nord","amber","light","omarchy"]}
+EOF
+    return 0
+  fi
+
+  if [ "$list_only" -eq 1 ]; then
+    printf 'Styles (20): mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy\n'
+    printf 'Themes  (6): tokyo catppuccin nord amber light omarchy\n'
+    return 0
+  fi
 
   if can_use_gui_widget; then
     local sargs=(--styles)
@@ -3541,10 +3646,107 @@ EOF
   printf '%s\n' "mica aqua platinum cube minimal neon beos teenage brutal lcars sgi eink motif blueprint scope amiga win95 tufte gem omarchy"
 }
 
+cmd_facts() {
+  local json_out=0 filter_term=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json)       json_out=1; shift ;;
+      --terminal|-t) filter_term="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --terminal=*) filter_term="${1#--terminal=}"; shift ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: sdlk facts [--terminal NAME] [--json]
+
+Inspect bundled terminal-facts capabilities (Kitty storage caps, escape limits,
+SHM/temp-file/frame-edit/z-patch/transient support, keyboard protocol).
+  --terminal NAME   Filter to a specific terminal row (e.g. rex, ghostty, kitty)
+  --json            Emit machine-readable JSON for agents & scripts
+EOF
+        return 0
+        ;;
+      *) err "Unknown option for facts: $1"; return 2 ;;
+    esac
+  done
+
+  if [ ! -f "$FACTS_PATH" ]; then
+    if [ "$json_out" -eq 1 ]; then
+      printf '{"ok":false,"error":"facts file not found","path":'; json_str "$FACTS_PATH"; printf '}\n'
+    else
+      err "terminal-facts TOML not found at: ${FACTS_PATH}"
+    fi
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    err "python3 is required for 'sdlk facts'"
+    return 1
+  fi
+  local cur_term
+  cur_term="$(detect_terminal)"
+  python3 - "$FACTS_PATH" "$filter_term" "$cur_term" "$json_out" <<'PY'
+import json, sys, tomllib
+from pathlib import Path
+
+facts_path, filter_term, cur_term, json_out = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+data = tomllib.loads(Path(facts_path).read_text(encoding="utf-8"))
+defaults = data.get("defaults", {})
+rows = data.get("terminal", [])
+
+def deep_merge(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+resolved = []
+for r in rows:
+    name = r.get("name", "")
+    merged = deep_merge(defaults, r)
+    resolved.append({"name": name, "kitty": merged.get("kitty", {}), "keyboard": merged.get("keyboard", {}), "cell": merged.get("cell", {})})
+
+if filter_term:
+    q = filter_term.lower()
+    matched = [r for r in resolved if r["name"].lower() == q or r["name"].lower().startswith(q)]
+    if not matched:
+        if json_out:
+            print(json.dumps({"ok": False, "error": f"unknown terminal: {filter_term}", "known": [r["name"] for r in resolved]}))
+        else:
+            sys.stderr.write(f"Unknown terminal '{filter_term}'. Known: {', '.join(r['name'] for r in resolved)}\n")
+        sys.exit(2)
+    resolved = matched
+
+if json_out:
+    print(json.dumps({"ok": True, "facts_path": facts_path, "detected_terminal": cur_term, "terminals": resolved}, separators=(",", ":")))
+else:
+    print(f"Facts: {facts_path} (detected: {cur_term})")
+    print(f"{'TERMINAL':<14} {'STORAGE':>10} {'MAX_APC':>10} {'SHM':>4} {'a=f':>4} {'TMP':>4} {'Z-P':>4} {'TRN':>4}")
+    for r in resolved:
+        k = r["kitty"]
+        sb = k.get("storage_bytes", 0)
+        if sb >= 1_000_000:
+            sb_s = f"{sb/1_000_000:.0f}MB" if sb % 1_000_000 == 0 else f"{sb/1_048_576:.1f}MiB"
+        else:
+            sb_s = f"{sb}B" if sb else "unlim"
+        mb = k.get("max_escape_bytes", 0)
+        mb_s = f"{mb//1024}KiB" if mb >= 1024 else (f"{mb}B" if mb else "unlim")
+        b = lambda v: "yes" if v else "no"
+        print(f"{r['name']:<14} {sb_s:>10} {mb_s:>10} {b(k.get('shm')):>4} {b(k.get('frame_edit')):>4} {b(k.get('temp_file')):>4} {b(k.get('z_index_patches')):>4} {b(k.get('transient_images')):>4}")
+PY
+}
+
+cmd_schema() {
+  cat <<EOF
+{"name":"sdlk","version":"${SDLK_VERSION}","schema_version":"1.0","global_flags":["--hud[=SPEC]","--split right|down"],"commands":{"ask":{"desc":"Interactive picker card","flags":["--theme","--style","--multi","--json"]},"confirm":{"desc":"Yes/No modal card","flags":["--theme","--style","--json"],"exit_codes":{"0":"yes","1":"no","255":"cancelled"}},"input":{"desc":"Single-line text prompt","flags":["--placeholder","--password","--value","--theme","--style"]},"write":{"desc":"Multi-line text editor","flags":["--placeholder","--value","--theme","--style"]},"slider":{"desc":"Numeric range slider","flags":["--min","--max","--step","--value","--unit","--theme","--style"]},"file":{"desc":"File picker with previews","flags":["--theme","--style"]},"table":{"desc":"CSV/TSV table viewer & picker","flags":["--file","--separator","--print","--theme","--style"]},"chart":{"desc":"High-FPS Retina charts & live streaming plots","flags":["--live","--demo","--ssh","--unit","--subtitle","--type","--theme","--style","--export-png"]},"styles":{"desc":"20-style OS Time Machine gallery & catalog","flags":["--list","--json","--theme","--style"]},"facts":{"desc":"Bundled terminal-facts capability lookup","flags":["--terminal","--json"]},"doctor":{"desc":"Terminal, Kitty protocol, SDL2/3, and MAME diagnostics","flags":["--json"]},"env":{"desc":"SDL3/SDL2 Kitty driver environment exports","flags":["--json","--fish","--sh"]},"config":{"desc":"Persistent ~/.config/sdl-kitty/env.sh settings","subcommands":["show","get","set","unset","path"]},"bench":{"desc":"Live terminal benchmark & tuning recommender","flags":["--quick","--apply","--json"]},"demo":{"desc":"Bundled SDL3 Kitty demos"},"play":{"desc":"Video/webcam/procedural playback via ffplay"},"run":{"desc":"Run any SDL2/SDL3 binary with Kitty video driver"},"mame":{"desc":"Run MAME with Kitty video driver"},"version":{"desc":"Version metadata","flags":["--json"]},"schema":{"desc":"Machine-readable CLI schema for agents"}},"styles":["mica","aqua","platinum","cube","minimal","neon","beos","teenage","brutal","lcars","sgi","eink","motif","blueprint","scope","amiga","win95","tufte","gem","omarchy"],"themes":["tokyo","catppuccin","nord","amber","light","omarchy"]}
+EOF
+}
+
 cmd_chart() {
   local in_file="" sep="," title="" subtitle="" unit="" theme="" ui_style=""
   local chart_type="auto" static_print=0 live_mode=0 demo_mode=0
   local smooth_opt="" latest_opt="" win_pts="" ssh_target=""
+  local export_png="" export_size=""
   local ssh_cmd=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -3572,6 +3774,7 @@ Options:
   --title STR / --subtitle STR       Chart header & subtitle
   --ssh USER@HOST -- CMD...          Stream data over SSH while rendering locally
   --print / --static                 Render one Retina chart inline & exit
+  --export-png PATH [--size WxH]     Render lossless Retina PNG headlessly (zero TTY)
   --style NAME / --theme NAME        Choose UI style & color theme
 EOF
         return 0
@@ -3601,6 +3804,10 @@ EOF
       --subtitle)          subtitle="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --subtitle=*)        subtitle="${1#--subtitle=}"; shift ;;
       -p|--print|--static) static_print=1; shift ;;
+      --export-png)        export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)      export_png="${1#--export-png=}"; shift ;;
+      --size)              export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)            export_size="${1#--size=}"; shift ;;
       --theme)             theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)           theme="${1#--theme=}"; shift ;;
       --style|--ui-style)  ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -3638,6 +3845,29 @@ EOF
       cat >"$tmp_in"
     fi
     in_file="$tmp_in"
+  fi
+
+  if [ -n "$export_png" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      [ -n "$tmp_in" ] && rm -f "$tmp_in"
+      return 1
+    fi
+    export_sdl_env
+    local cargs=(--chart --chart-type "$chart_type" --separator "$sep" --export-png "$export_png")
+    [ -n "$export_size" ] && cargs+=(--size "$export_size")
+    [ -n "$in_file" ] && cargs+=(--input-file "$in_file")
+    [ -n "$unit" ] && cargs+=(--unit "$unit")
+    [ -n "$subtitle" ] && cargs+=(--subtitle "$subtitle")
+    [ -n "$theme" ] && cargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && cargs+=(--style "$ui_style")
+    [ "$demo_mode" -eq 1 ] && cargs+=(--demo)
+    local rc=0
+    "$bin" "${cargs[@]}" "$title" || rc=$?
+    [ -n "$pump_pid" ] && kill "$pump_pid" 2>/dev/null || true
+    [ -n "$tmp_in" ] && rm -f "$tmp_in"
+    return "$rc"
   fi
 
   if can_use_gui_widget; then
@@ -3800,15 +4030,16 @@ EOF
 
 cmd_format() {
   local fmt_type="markdown" lang="" theme="" ui_style="" force_ansi=0 force_retina=0
+  local export_png="" export_size=""
   local text_args=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--style NAME] [--ansi|--retina]
+Usage: echo "# Hello" | sdlk format [-t markdown|code|template|emoji] [-l LANG] [--theme NAME] [--style NAME] [--ansi|--retina] [--export-png PATH [--size WxH]]
 
 Render Markdown or code as an inline Retina card in terminal scrollback when writing
-directly to a Kitty TTY, or emit clean text/ANSI when piped.
+directly to a Kitty TTY, export headlessly to PNG with --export-png, or emit clean text/ANSI when piped.
 EOF
         return 0
         ;;
@@ -3816,6 +4047,10 @@ EOF
       --type=*)        fmt_type="${1#--type=}"; shift ;;
       -l|--language)   lang="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --language=*)    lang="${1#--language=}"; shift ;;
+      --export-png)    export_png="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --export-png=*)  export_png="${1#--export-png=}"; shift ;;
+      --size)          export_size="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --size=*)        export_size="${1#--size=}"; shift ;;
       --theme)         theme="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
       --theme=*)       theme="${1#--theme=}"; shift ;;
       --style|--ui-style) ui_style="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -3835,6 +4070,25 @@ EOF
     printf '%s\n' "${text_args[*]}" >"$tmp_in"
   elif [ ! -t 0 ]; then
     cat >"$tmp_in"
+  fi
+
+  if [ -n "$export_png" ] && [ "$fmt_type" = "markdown" -o "$fmt_type" = "code" ]; then
+    local bin="${DEMOS_DIR}/sdl_kitty_ask"
+    if [ ! -x "$bin" ]; then
+      err "sdl_kitty_ask binary not found in ${DEMOS_DIR}"
+      rm -f "$tmp_in"
+      return 1
+    fi
+    export_sdl_env
+    local rargs=(--render --kind "$fmt_type" --input-file "$tmp_in" --export-png "$export_png")
+    [ -n "$export_size" ] && rargs+=(--size "$export_size")
+    [ -n "$theme" ] && rargs+=(--theme "$theme")
+    [ -n "$ui_style" ] && rargs+=(--style "$ui_style")
+    [ -n "$lang" ] && rargs+=("$lang")
+    local rc=0
+    "$bin" "${rargs[@]}" || rc=$?
+    rm -f "$tmp_in"
+    return "$rc"
   fi
 
   if { [ "$force_retina" -eq 1 ] || { [ "$force_ansi" -eq 0 ] && [ -t 1 ]; }; } && can_use_gui_widget && [ "$fmt_type" = "markdown" -o "$fmt_type" = "code" ]; then
@@ -4949,9 +5203,11 @@ EOF
   local snap_missing=$((rom_count - snap_matched))
 
   if [ "$json_out" -eq 1 ]; then
-    local cfg_exists="false" ssh_flag="false" overall_ok="false"
+    local cfg_exists="false" ssh_flag="false" tmux_flag="false" overall_ok="false" split_be
     [ -r "$CONFIG_ENV_FILE" ] && cfg_exists="true"
     [ -n "${SSH_CONNECTION:-}" ] && ssh_flag="true"
+    [ -n "${TMUX:-}" ] && tmux_flag="true"
+    split_be="$(_detect_split_backend)"
     if [ "$lib3_ok" = "true" ] && { [ "$has_tty" = "false" ] || [ "$gfx_ok" = "true" ]; }; then
       overall_ok="true"
     fi
@@ -4967,8 +5223,9 @@ EOF
     printf ',"term":'; json_str "${TERM:-}"
     printf ',"term_program":'; json_str "${TERM_PROGRAM:-}"
     printf ',"version":'; json_str "${TERM_PROGRAM_VERSION:-}"
-    printf ',"ssh":%s},"probes":{"tty":%s,"kitty_graphics":%s,"kitty_keyboard":%s},' \
-      "$ssh_flag" "$has_tty" "$gfx_ok" "$kb_ok"
+    printf ',"ssh":%s,"tmux":%s,"split_backend":' "$ssh_flag" "$tmux_flag"; json_str "$split_be"
+    printf '},"probes":{"tty":%s,"kitty_graphics":%s,"kitty_keyboard":%s},' \
+      "$has_tty" "$gfx_ok" "$kb_ok"
     printf '"mame":{"path":'; json_str "$mame_bin"
     printf ',"ok":%s,"sdl_linkage":' "$mame_ok"; json_str "$mame_link"
     printf '},"roms":{"count":%d,"dirs":[' "$rom_count"
@@ -5584,6 +5841,10 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk gum <subcmd> ...        100% standalone Retina replacement for Charm's gum (alias gum='sdlk gum')
   sdlk play [opts] <target>    Play video, URL, webcam, or procedural visuals via ffplay
   sdlk run [--hud] <cmd> ...   Run any SDL3 or SDL2 binary with the Kitty driver
+  sdlk styles [--list|--json]  20-style OS Time Machine gallery & style/theme catalog
+  sdlk chart [opts] [Title]    High-FPS Retina charts (--live, --demo, --ssh, --export-png)
+  sdlk facts [--terminal T]    Inspect bundled terminal-facts capabilities (--json)
+  sdlk schema                  Emit machine-readable JSON CLI schema for agents/tools
   sdlk env [--json|--fish]     Print SDL3/SDL2 Kitty environment exports
   sdlk config [show|set|get]   Persist defaults (rompath, snap-dir, theme, hud...)
   sdlk bench [--apply]         Benchmark this terminal & recommend fastest settings
@@ -5592,10 +5853,11 @@ ${C_BOLD}Usage:${C_RESET}
   sdlk completions <shell>     Print bash, zsh, or fish tab completions
   sdlk upgrade [--check]       Update to latest GitHub Release (SHA256 verified)
   sdlk uninstall               Remove local install
-  sdlk version                 Print version
+  sdlk version [--json]        Print version
 
 ${C_BOLD}Options:${C_RESET}
-  --hud[=SPEC]  Show live performance HUD at launch (e.g. --hud or --hud=pos=top-left,theme=catppuccin)
+  --hud[=SPEC]     Show live performance HUD at launch (e.g. --hud or --hud=pos=top-left,theme=catppuccin)
+  --split DIR      Launch subcommand in a split pane (right|down) on Rex, Kitty, WezTerm, or tmux
 
 ${C_BOLD}In-app hotkeys:${C_RESET}
   F12        Toggle live performance HUD (Shift+F12 cycles corner; shows FPS, sparkline, TX, wire/MB/s, dirty %)
@@ -6231,6 +6493,8 @@ main() {
     table)              cmd_table "$@" ;;
     styles|gallery)     cmd_styles "$@" ;;
     chart|plot)         cmd_chart "$@" ;;
+    facts|caps)         cmd_facts "$@" ;;
+    schema|--schema)    cmd_schema "$@" ;;
     pager)              cmd_pager "$@" ;;
     format)             cmd_format "$@" ;;
     style)              cmd_style "$@" ;;
@@ -6250,12 +6514,21 @@ main() {
     completions|completion) cmd_completions "$@" ;;
     upgrade|update)     cmd_upgrade "$@" ;;
     uninstall)          cmd_uninstall "$@" ;;
-    version|-v|--version) printf 'sdlk %s\n' "$SDLK_VERSION" ;;
+    version|-v|--version)
+      if [ "${1:-}" = "--json" ]; then
+        printf '{"name":"sdlk","version":'; json_str "$SDLK_VERSION"
+        printf ',"install_mode":'; json_str "$INSTALL_MODE"
+        printf ',"prefix":'; json_str "$PREFIX"
+        printf '}\n'
+      else
+        printf 'sdlk %s\n' "$SDLK_VERSION"
+      fi
+      ;;
     help|-h|--help)     usage ;;
     *)
       err "Unknown command: ${cmd}"
       local guess=""
-      guess="$(suggest_closest "$cmd" mame mame-roms demo play ask confirm input write slider file table styles chart pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
+      guess="$(suggest_closest "$cmd" mame mame-roms demo play ask confirm input write slider file table styles chart facts schema pager format style join log spin progress gum run env config bench doctor setup completions upgrade uninstall version help || true)"
       if [ -n "$guess" ]; then
         info "Did you mean: ${C_BOLD}sdlk ${guess}${C_RESET} ?" >&2
       else

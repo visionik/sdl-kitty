@@ -749,9 +749,62 @@ def test_ask_and_progress(repo_root: str, bin_path: str) -> None:
 def test_accretive_cli(repo_root: str) -> None:
     sdlk = os.path.join(repo_root, "scripts", "sdlk")
 
-    # 10. Structured --json outputs + fixes[] + run --timeout
+    # 10. Structured --json outputs + fixes[] + run --timeout + AX introspection (styles/facts/schema/version)
     doc = json.loads(subprocess.check_output([sdlk, "doctor", "--json"], text=True))
     assert doc["lib_sdl3"]["ok"] is True and isinstance(doc["fixes"], list), doc
+    assert "tmux" in doc["terminal"] and "split_backend" in doc["terminal"], doc["terminal"]
+
+    styles_j = json.loads(subprocess.check_output([sdlk, "styles", "--json"], text=True))
+    assert len(styles_j["styles"]) == 20 and len(styles_j["themes"]) == 6, styles_j
+
+    facts_j = json.loads(subprocess.check_output([sdlk, "facts", "--json"], text=True))
+    assert facts_j["ok"] is True and len(facts_j["terminals"]) >= 8, facts_j
+    facts_rex = json.loads(subprocess.check_output([sdlk, "facts", "--terminal", "rex", "--json"], text=True))
+    assert facts_rex["ok"] is True and facts_rex["terminals"][0]["name"].lower() == "rex", facts_rex
+    assert facts_rex["terminals"][0]["kitty"]["storage_bytes"] == 10000000, facts_rex
+    facts_bad = subprocess.run([sdlk, "facts", "--terminal", "nonexistent-term", "--json"], capture_output=True, text=True)
+    assert facts_bad.returncode == 2 and json.loads(facts_bad.stdout)["ok"] is False, facts_bad.stdout
+    facts_txt = subprocess.check_output([sdlk, "facts"], text=True)
+    assert "TERMINAL" in facts_txt and "10MB" in facts_txt, facts_txt
+
+    schema_j = json.loads(subprocess.check_output([sdlk, "schema"], text=True))
+    assert schema_j["schema_version"] == "1.0" and "chart" in schema_j["commands"] and len(schema_j["styles"]) == 20, schema_j
+
+    ver_j = json.loads(subprocess.check_output([sdlk, "version", "--json"], text=True))
+    assert ver_j["name"] == "sdlk" and bool(ver_j["version"]), ver_j
+
+    # Headless --export-png (zero TTY, zero stdout leak, exact pixel dimensions)
+    with tempfile.TemporaryDirectory(prefix="sdlk-export-") as exp_dir:
+        exp_chart = os.path.join(exp_dir, "chart.png")
+        r_exp = subprocess.run(
+            [sdlk, "chart", "--demo", "--area", "--style", "omarchy", "--theme", "omarchy",
+             "--export-png", exp_chart, "--size", "800x450", "Headless Export"],
+            stdin=subprocess.DEVNULL, capture_output=True, check=True,
+        )
+        assert r_exp.stdout == b"", f"headless export leaked stdout: {r_exp.stdout[:60]!r}"
+        raw_png = open(exp_chart, "rb").read()
+        assert raw_png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", raw_png[16:24]) == (800, 450)
+        exp_style = os.path.join(exp_dir, "style.png")
+        r_st = subprocess.run(
+            [sdlk, "styles", "--style", "lcars", "--theme", "tokyo", "--export-png", exp_style, "--size", "800x450"],
+            stdin=subprocess.DEVNULL, capture_output=True, check=True,
+        )
+        assert r_st.stdout == b"" and open(exp_style, "rb").read()[:8] == b"\x89PNG\r\n\x1a\n"
+        csv_s = "Term,FPS\nGhostty,1546\nKitty,738\n"
+        tbl_j = json.loads(subprocess.check_output([sdlk, "table", "--json"], input=csv_s, text=True))
+        assert len(tbl_j) == 2 and tbl_j[0]["Term"] == "Ghostty" and tbl_j[0]["FPS"] == "1546", tbl_j
+        exp_tbl = os.path.join(exp_dir, "table.png")
+        r_tb = subprocess.run(
+            [sdlk, "table", "--style", "omarchy", "--export-png", exp_tbl, "--size", "800x400", "Bench"],
+            input=csv_s.encode(), capture_output=True, check=True,
+        )
+        assert r_tb.stdout == b"" and struct.unpack(">II", open(exp_tbl, "rb").read()[16:24]) == (800, 400)
+        exp_md = os.path.join(exp_dir, "md.png")
+        r_md = subprocess.run(
+            [sdlk, "format", "--style", "tufte", "--theme", "light", "--export-png", exp_md, "--size", "800x360"],
+            input=b"# Hello\n\n- Crisp Retina\n", capture_output=True, check=True,
+        )
+        assert r_md.stdout == b"" and struct.unpack(">II", open(exp_md, "rb").read()[16:24]) == (800, 360)
 
     demos = json.loads(subprocess.check_output([sdlk, "demo", "--list", "--json"], text=True))
     assert len(demos["demos"]) >= 10, demos

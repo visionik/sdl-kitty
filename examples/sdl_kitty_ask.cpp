@@ -172,6 +172,9 @@ struct AskConfig {
     std::string border_style = "rounded";
     std::string ui_style;
     std::string chart_type = "auto"; /* auto|area|line|bar|hist */
+    std::string export_png;          /* headless offscreen PNG export path */
+    int export_w = 1280;
+    int export_h = 720;
     std::string question;
     std::string subtitle;
     std::string placeholder;
@@ -3132,7 +3135,6 @@ static float draw_keycap(ImDrawList *dl, ImFont *font, float font_sz,
 
     if (g_ui_style == UiStyle::Omarchy) {
         const ImVec4 om_c1 = theme.is_light ? rgb_hex(0xD20F39) : rgb_hex(0xF7768E);
-        const ImVec4 om_c2 = theme.is_light ? rgb_hex(0x8839EF) : rgb_hex(0xBB9AF7);
         const ImVec4 bg = highlighted ? with_alpha(om_c1, theme.is_light ? 0.18f : 0.22f)
                                       : (theme.is_light ? rgb_hex(0xE6E0EE) : rgb_hex(0x221E33));
         const ImVec4 bd = highlighted ? om_c1 : (theme.is_light ? rgb_hex(0xB3A5C9) : rgb_hex(0x493D66));
@@ -4050,6 +4052,17 @@ static bool parse_args(int argc, char **argv, AskConfig *cfg)
             cfg->show_line_numbers = true;
         } else if (std::strcmp(a, "--static") == 0) {
             cfg->static_print = true;
+        } else if (std::strcmp(a, "--export-png") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--export-png requires a path\n"); return false; }
+            cfg->export_png = argv[++i];
+            cfg->static_print = true;
+        } else if (std::strcmp(a, "--size") == 0) {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--size requires WxH\n"); return false; }
+            int sw = 0, sh = 0;
+            if (std::sscanf(argv[++i], "%dx%d", &sw, &sh) == 2 && sw >= 320 && sh >= 240) {
+                cfg->export_w = std::min(sw, 3840);
+                cfg->export_h = std::min(sh, 2160);
+            }
         } else if (std::strcmp(a, "--input-file") == 0) {
             if (i + 1 >= argc) { std::fprintf(stderr, "--input-file requires a path\n"); return false; }
             cfg->input_path = argv[++i];
@@ -6008,7 +6021,6 @@ static int run_ask_mode(const AskConfig &cfg, const AskTheme &initial_theme,
 
             for (size_t k = 0; k < vis.size(); ++k) {
                 const int g = vis[k].global_idx;
-                const AskOption &opt = cfg.options[(size_t)g];
                 const bool is_sel = selected[(size_t)g];
                 const bool is_foc = (g == focus_global);
                 const float h = row_h[k];
@@ -7458,27 +7470,46 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "kitty");
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
-        return 2;
+    const bool headless_export = !cfg.export_png.empty();
+    if (headless_export) {
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+        SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE);
+            if (!SDL_Init(SDL_INIT_VIDEO)) {
+                std::fprintf(stderr, "SDL_Init (headless): %s\n", SDL_GetError());
+                return 2;
+            }
+        }
+    } else {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "kitty");
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+            return 2;
+        }
     }
 
-    SDL_Window *window = SDL_CreateWindow("sdl-kitty-ask", 0, 0, SDL_WINDOW_RESIZABLE);
+    SDL_Window *window = SDL_CreateWindow(
+        "sdl-kitty-ask",
+        headless_export ? cfg.export_w : 0,
+        headless_export ? cfg.export_h : 0,
+        headless_export ? 0 : SDL_WINDOW_RESIZABLE);
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
         return 2;
     }
 
-    SDL_Renderer *renderer = SDL_CreateRenderer(window, nullptr);
+    SDL_Renderer *renderer = SDL_CreateRenderer(window, headless_export ? "software" : nullptr);
     if (!renderer) {
         std::fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError());
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 2;
     }
-    SDL_SetRenderVSync(renderer, 1);
+    if (!headless_export) {
+        SDL_SetRenderVSync(renderer, 1);
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -7614,6 +7645,15 @@ int main(int argc, char **argv)
         break;
     }
 
+    if (headless_export && rc == 0) {
+        SDL_Surface *snap = SDL_RenderReadPixels(renderer, nullptr);
+        if (!snap || !SDL_SavePNG(snap, cfg.export_png.c_str())) {
+            std::fprintf(stderr, "export-png failed (%s): %s\n", cfg.export_png.c_str(), SDL_GetError());
+            rc = 1;
+        }
+        if (snap) SDL_DestroySurface(snap);
+    }
+
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -7621,7 +7661,9 @@ int main(int argc, char **argv)
     SDL_DestroyWindow(window);
     /* Drain any late terminal probe replies (XTVERSION/DA1/XTWINOPS/APC) while
      * the TTY is still in raw no-echo mode so nothing leaks to the shell prompt. */
-    drain_late_tty_replies(cfg.static_print ? 50 : 25, cfg.static_print ? 180 : 80);
+    if (!headless_export) {
+        drain_late_tty_replies(cfg.static_print ? 50 : 25, cfg.static_print ? 180 : 80);
+    }
     SDL_Quit();
     return rc;
 }
