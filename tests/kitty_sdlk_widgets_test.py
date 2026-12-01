@@ -766,6 +766,8 @@ def test_accretive_cli(repo_root: str) -> None:
     assert facts_bad.returncode == 2 and json.loads(facts_bad.stdout)["ok"] is False, facts_bad.stdout
     facts_txt = subprocess.check_output([sdlk, "facts"], text=True)
     assert "TERMINAL" in facts_txt and "10MB" in facts_txt, facts_txt
+    assert "kitty-0.47" in facts_txt and "ghostty-1.3" in facts_txt, facts_txt
+    assert all(r["name"] for r in facts_j["terminals"]), facts_j
 
     schema_j = json.loads(subprocess.check_output([sdlk, "schema"], text=True))
     assert schema_j["schema_version"] == "1.0" and "chart" in schema_j["commands"] and len(schema_j["styles"]) == 20, schema_j
@@ -1034,6 +1036,7 @@ def test_gum_suite(repo_root: str, bin_path: str) -> None:
 
         # 19. Live SIGWINCH terminal resize across interactive widgets (1000x640 -> 1560x920 -> 760x480)
         for w_args in [
+            ["--styles", "OS Time Machine"],
             ["--file-browser", "--input-file", sample_dir],
             ["--pager", "--input-file", md_path, "notes.md"],
         ]:

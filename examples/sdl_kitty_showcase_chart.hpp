@@ -170,7 +170,8 @@ static int run_styles_mode(const AskConfig &cfg, const AskTheme &initial_theme,
         ImDrawList *dl = ImGui::GetWindowDrawList();
         const ImVec2 wp = vp->WorkPos;
         const ImVec2 ws = vp->WorkSize;
-        const float side_w = clampf(ws.x * 0.30f, 240.0f, 360.0f);
+        const float min_side = std::min(240.0f, ws.x * 0.34f);
+        const float side_w = clampf(ws.x * 0.30f, min_side, 360.0f);
 
         /* --- Left Sidebar: Chronological OS Timeline (1968 -> 2026) --- */
         const ImVec2 sb0 = wp;
