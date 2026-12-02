@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] — 2026-12-01
+
+### Added
+- **20 UI design languages, OS Time Machine, live Retina charts & `a=c` scroll-compose:** full style library (`sdlk styles`, `sdlk chart --live`), `terminal-facts` sync, `sdlk --split` / `--ssh` helpers, zero-TTY `--export-png`, AX JSON/schema/facts CLI endpoints, and automated multi-terminal PTY E2E & pixel-exact matrix testing.
+- **Era-authentic fonts & 1:1 physical Retina ImGui demo (`examples/imgui_sdlrenderer3_main.cpp`):** live theme and style switching with crisp 1:1 physical pixel rendering.
+- **SHM-fallback zlib profiles (`config/sdl-kitty.toml`):** enabled `prefer_zlib = true` fallback on Kitty, Ghostty, and iTerm2 when local SHM is unavailable (local SHM still takes priority; prevents multi-MB uncompressed Base64 fallback over SSH/containers/sandboxes — up to `99×` faster MAME / `23×` faster `ffplay` in SHM-fallback mode).
+
+### Performance
+- **Parallel multi-band `libdeflate` `a=f` pipeline (`third_party/SDL`, `third_party/libkittyops`):** zero-copy contiguous bands, adaptive raw bypass on incompressible bands, full-frame multi-band updates (including over `pingpong` with per-worker `m=1..0` chunking, halving Kitty GPU RAM), large single-rect splitting (`>= 128 KB`), 2+ multi-rect parallel waves, NEON `libdeflate_adler32`, and full-core slice scaling (`>= 1 MiB`, `KITTY_MR_MAX=24`) — cutting `ffplay` Mandelbrot `present_ms` `2.2×` on Rex and `7.7×–8.5×` on Kitty SSH.
+- **4 MiB async PTY staging & multi-chunk `a=T` (`third_party/SDL`):** raised async stage cap from `1 MiB → 4 MiB` with atomic pingpong `a=d` batching, eliminating 1080p/Retina blocking PTY stalls (`5.2×` faster 1080p Mandelbrot).
+- **1-frame zero-RAM in-place `a=c` scroll & wide temporal scroll hints (`third_party/libkittyops`, `third_party/SDL`):** 2-slot wide temporal shift-hint (`±1, 2×, /2, ±2`, `16×–30×` faster), sub-phase de-aliased shift verification, 2-half multi-segment fallback, inline NEON64 row-major shifted diff (6 P-core cap), cost-gated 2200-strip 1F cap (cutting 1080p scrolling `21.4×` faster / `36.4×` smaller wire under 10 MB caps), and contiguous vertical-band `prev_rgb_scratch` snapshots (`-27.4%` mean / `-41.1%` p95 on Retina live charts).
+- **NEON64 SIMD & parallel primitives (`third_party/libkittyops`, `third_party/SDL`):** 8-lane parallel `kops_fast_hash64` (`2.8×`), 4..6-worker parallel NEON64 Base64 (`2.27×` at 2 MiB), parallel NEON RGB/RGBA surface convert & `CheckChanged`/`CheckAndPack` (`2.1×–2.45×`), single-pass NEON64 tmux DCS wrapping (`21×`), and zero-alloc coalesced tmux writes.
+
+### Fixed
+- **Live `SIGWINCH` pane resize for panels & `extends` resolution in `sdlk facts`.**
+
 ## [0.8.2] — 2026-11-29
 
 ### Added

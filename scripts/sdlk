@@ -5,7 +5,7 @@
 # Bash 3.2 compatible (macOS default /bin/bash + Linux).
 set -euo pipefail
 
-SDLK_VERSION="${SDLK_VERSION:-0.8.4}"
+SDLK_VERSION="${SDLK_VERSION:-0.9.0}"
 
 # Scrub stale parent-terminal env vars when the active terminal unambiguously
 # identifies itself (e.g. launching iTerm2/WezTerm from inside Rex/Kitty/Ghostty
