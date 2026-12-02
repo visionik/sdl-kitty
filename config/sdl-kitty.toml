@@ -85,6 +85,9 @@ default_fb_max = "1920x1080"
 # SHM: path-only APC; storage 320 MiB, so soft 1080p.
 default_fb_max_shm = "1920x1080"
 default_fb_max_direct = "1920x1080"
+# When SHM is unavailable (containers/sandboxes/remote), fall back to zlib o=z
+# instead of multi-MB uncompressed raw base64 (SHM still wins when probe succeeds).
+prefer_zlib = true
 # graphics.c: a=f edits root (r=1) with t=d and marks dirty. Historical
 # "SHM a=f blank" was likely client unlink-before-open; keep unlink=false.
 # Allow direct sparse a=f on SHM sessions; af_max_* caps base64.
@@ -103,7 +106,9 @@ default_fb_max = "1920x1080"
 # SHM on; image-storage-limit 320 MB, so soft 1080p.
 default_fb_max_shm = "1920x1080"
 default_fb_max_direct = "1920x1080"
-prefer_zlib = false
+# When SHM is unavailable (containers/sandboxes/remote), fall back to zlib o=z
+# instead of multi-MB uncompressed raw base64 (SHM still wins when probe succeeds).
+prefer_zlib = true
 # Real a=f: allow direct sparse edits while full frames stay SHM.
 direct_af_when_shm = true
 # Exp 5 soak: merge near dirty rects before multi a=f.
@@ -130,6 +135,13 @@ coalesce_gap_px = 2
 af_max_coverage = 0.40
 af_max_pixels = 163840
 notes = "WezTerm: prefer_zlib; upload_skip; coalesce=2; no SHM; a=f off; dirty_union off"
+
+[terminal.iterm2]
+# Local SHM (t=s) still wins when probe succeeds; when SHM is unavailable
+# (containers/sandboxes/remote), fall back to zlib o=z instead of multi-MB
+# uncompressed raw base64 (~137 MB/s at 720p).
+prefer_zlib = true
+notes = "iTerm2: local SHM; zlib o=z fallback when SHM unavailable; APC <=1MiB"
 
 [terminal.unknown]
 # No terminals.toml row matched: a silent a=f probe often means support.
